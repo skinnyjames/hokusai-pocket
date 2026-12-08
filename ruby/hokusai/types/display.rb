@@ -156,7 +156,8 @@ module Hokusai
     # Returns Nothing
     attr_accessor :vertical
 
-    attr_accessor :width, :height, :x, :y, :reverse, :offset_y
+    attr_accessor :width, :height, :x, :y, :reverse, :offset_y,
+                  :justify, :align, :gap
     attr_reader :ox, :oy, :owidth, :oheight
 
     # Internal: Constructor for Hokusai::Canvas
@@ -173,6 +174,9 @@ module Hokusai
       @offset_y = 0.0
       @vertical = vertical
       @reverse = reverse
+      @justify = nil
+      @align = nil
+      @gap = 0.0
     end
 
     # Public: Resets canvas at [x,y,width, height]
@@ -191,6 +195,30 @@ module Hokusai
       self.vertical = vertical
       self.reverse = reverse
       self.offset_y = 0.0
+      self.gap  = 0.0
+      self.justify = nil
+      self.align = nil
+    end
+
+    def inset(pad)
+      self.x += pad.left
+      self.y += pad.top
+      self.width -= pad.width
+      self.height -= pad.height
+      
+      self
+    end
+
+    def justify=(value)
+      ensure_flow(value, JUSTIFY)
+
+      @justify = value
+    end
+
+    def align=(value)
+      ensure_flow(value, ALIGN)
+
+      @align = value
     end
 
     # Public: Convert a canvas to a Hokusai::Rect
@@ -214,6 +242,17 @@ module Hokusai
     # Returns boolean
     def reverse?
       reverse
+    end
+
+    private
+
+    JUSTIFY = [nil, :start, :center, :end, :between].freeze
+    ALIGN   = [nil, :start, :center, :end].freeze
+
+    def ensure_flow(value, allowed)
+      return if allowed.include?(value)
+
+      raise Hokusai::Error.new("#{value.inspect} must be one of: #{allowed.compact.map(&:inspect).join(", ")}")
     end
   end
 

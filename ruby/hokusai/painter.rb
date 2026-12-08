@@ -134,6 +134,7 @@ module Hokusai
           end
 
           canvas.reset(entry.x, entry.y, entry.w, entry.h)
+          group.block.before_render(canvas)
 
           before_render&.call([group.block, group.parent], canvas, input)
 
@@ -231,15 +232,78 @@ module Hokusai
       return nil if value.nil?
       str = value.to_s
       if str.end_with?("%")
-        (str[0...-1].to_f / 100.0) * total
+        (str[0...-1].to_f / 100.0 * total).round.to_f
       else
         str.to_f
       end
     end
 
     def measure(children, canvas, wrap: false)
-      x = canvas.x || 0.0
-      y = canvas.y || 0.0
+      return measure_wrap(children, canvas) if wrap
+
+      x0 = canvas.x || 0.0
+      y0 = canvas.y || 0.0
+      vertical = canvas.vertical
+      main  = vertical ? canvas.height : canvas.width
+      cross = vertical ? canvas.width : canvas.height
+      gap   = canvas.gap || 0.0
+
+      specs = children.map do |block|
+        block.before_layout(canvas)
+        meta = block.node.meta
+        z = meta.get_prop?(:z)&.to_i || 0
+        w = resolve_percent(meta.get_prop?(:width), canvas.width)
+        h = resolve_percent(meta.get_prop?(:height), canvas.height)
+        vertical ? [block, z > 0, h, w] : [block, z > 0, w, h]
+      end
+
+      flow  = specs.reject { |s| s[1] }
+      flex  = flow.count { |s| s[2].nil? }
+      fixed = flow.inject(0.0) { |acc, s| acc + (s[2] || 0.0) }
+      free  = main - fixed - gap * [flow.size - 1, 0].max
+
+      flex_size = 0.0
+      remainder = 0.0
+      last_flex = nil
+
+      if flex > 0
+        flex_size = (free / flex).floor.to_f
+        remainder = free - flex_size * flex
+        last_flex = flow.reverse.find { |s| s[2].nil? }&.first
+        free = 0.0
+      end
+
+      pos, between = case canvas.justify
+        when :center  then [free / 2, 0.0]
+        when :end     then [free, 0.0]
+        when :between then [0.0, flow.size > 1 ? free / (flow.size - 1) : 0.0]
+        else [0.0, 0.0]
+      end
+
+      specs.map do |block, out_of_flow, m, c|
+        m ||= flex_size + (block.equal?(last_flex) ? remainder : 0.0)
+        c ||= cross
+
+        cpos = case canvas.align
+          when :center then (cross - c) / 2
+          when :end    then cross - c
+          else 0.0
+        end
+
+        mp = pos.round.to_f
+        cp = cpos.round.to_f
+
+        entry = vertical ? PainterEntry.new(block, x0 + cp, y0 + mp, c, m)
+                        : PainterEntry.new(block, x0 + mp, y0 + cp, m, c)
+
+        pos += m + gap + between unless out_of_flow
+        entry.freeze
+      end
+    end
+
+    def measure_wrap(children, canvas)
+      x0 = canvas.x || 0.0
+      y0 = canvas.y || 0.0
       width = canvas.width
       height = canvas.height
       vertical = canvas.vertical
@@ -250,61 +314,63 @@ module Hokusai
       wsum = 0.0
       hsum = 0.0
 
-      children.each do |block|
-        z = block.node.meta.get_prop?(:z)&.to_i || 0
-        h = block.node.meta.get_prop?(:height)&.to_f
-        w = block.node.meta.get_prop?(:width)&.to_f
+      sizes = children.map do |block|
+        block.before_layout(canvas)
+        meta = block.node.meta
+        z = meta.get_prop?(:z)&.to_i || 0
+        w = resolve_percent(meta.get_prop?(:width), width)
+        h = resolve_percent(meta.get_prop?(:height), height)
 
-        next if z > 0
+        unless z > 0
+          if w
+            wsum += w
+            wcount += 1
+          end
 
-        w = resolve_percent(w, width)
-        h = resolve_percent(h, height)
+          if h
+            hsum += h
+            hcount += 1
+          end
 
-        if w
-          wsum += w
-          wcount = wcount.succ
+          count += 1
         end
 
-        if h
-          hsum += h
-          hcount = hcount.succ
-        end
-
-        count = count.succ
+        [w, h]
       end
 
       neww = width
       newh = height
 
       if vertical
-        c = (count - hcount)
-        newh = (newh - hsum)  / (c.zero? ? 1 : c)
+        c = count - hcount
+        newh = (height - hsum) / (c.zero? ? 1 : c)
       else
-        c = (count - wcount)
-        neww = (neww - wsum) / (c.zero? ? 1 : c)
+        c = count - wcount
+        neww = (width - wsum) / (c.zero? ? 1 : c)
       end
 
-      entries = []
+      x = x0
+      y = y0
 
-      children.each do |block|
-        w = block.node.meta.get_prop?(:width)&.to_f || neww
-        h = block.node.meta.get_prop?(:height)&.to_f || newh
+      children.each_with_index.map do |block, i|
+        w = sizes[i][0] || neww
+        h = sizes[i][1] || newh
 
-        if wrap && x >= width
+        if !vertical && x > x0 && x + w > x0 + width
           y += h
-          x = canvas.x
+          x = x0
         end
 
-        entries << PainterEntry.new(block, x, y, w, h).freeze
+        entry = PainterEntry.new(block, x, y, w, h).freeze
 
         if vertical
           y += h
         else
           x += w
         end
-      end
 
-      entries
+        entry
+      end
     end
 
     def capture_events(block, canvas, z: 0, hovered: false)
