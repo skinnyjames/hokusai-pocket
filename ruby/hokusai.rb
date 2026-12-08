@@ -239,6 +239,14 @@ module Hokusai
     @on_set_mouse_position = block
   end
 
+  def self.monitor_size
+    @on_monitor_size&.call
+  end
+
+  def self.on_monitor_size(&block)
+    @on_monitor_size = block
+  end
+
   # Public: Sets the mouse position
   # 
   # mouse - a Hokusai::Mouse with the position set.

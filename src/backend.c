@@ -318,63 +318,70 @@ mrb_value on_draw_rect(mrb_state* mrb, mrb_value self)
 
   if (!inside_scissori(x, y, h)) return mrb_nil_value();
 
-  Color rcolor = raylib_color(mrb, command, "color");  
-  if (rounding > 0.0)
-  {
-    Rectangle rect = {x, y, w, h};
-    DrawRectangleRounded(rect, rounding, 50, rcolor);
-  }
-  else
-  {
-    DrawRectangle(x, y, w, h, rcolor);
-  }
+  Color rcolor = raylib_color(mrb, command, "color");
+  Rectangle rect = {x, y, w, h};
+
+  bool drew_fill = false;
 
   if (has_outline)
   {
     bool outline_uniform = mrb_bool(mrb_funcall_argv(mrb, command, mrb_intern_lit(mrb, "outline_uniform?"), 0, NULL));
     mrb_value outline = mrb_funcall_argv(mrb, command, mrb_intern_lit(mrb, "outline"), 0, NULL);
     Color outline_color = raylib_color(mrb, command, "outline_color");
-    Rectangle rect = {x, y, w, h};
 
-    if (outline_uniform && outline_color.a > 0)
+    if (outline_uniform && outline_color.a > 0 && rounding > 0.0)
     {
-      float top = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_top, 0, NULL));
-      if (rounding > 0.0)
+      float t = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_top, 0, NULL));
+
+      if (rcolor.a == 0)
       {
-        DrawRectangleRoundedLinesEx(rect, rounding, 50, top, outline_color);
+        // transparent fill: draw only the ring
+        DrawRectangleRoundedLinesEx(rect, rounding, 50, t, outline_color);
       }
       else
       {
-        DrawRectangleLinesEx(rect, top, outline_color);
+        float short_side = w < h ? w : h;
+        float radius = rounding * short_side / 2.0f;
+        float inner_w = w - t * 2.0f;
+        float inner_h = h - t * 2.0f;
+        float inner_short = inner_w < inner_h ? inner_w : inner_h;
+        float inner_radius = radius - t > 0.0f ? radius - t : 0.0f;
+        float inner_rounding = inner_short > 0.0f ? (inner_radius * 2.0f / inner_short) : 0.0f;
+
+        DrawRectangleRounded(rect, rounding, 50, outline_color);
+        DrawRectangleRounded((Rectangle){x + t, y + t, inner_w, inner_h}, inner_rounding, 50, rcolor);
       }
+      drew_fill = true;
     }
     else if (outline_color.a > 0)
     {
+      if (rounding > 0.0) DrawRectangleRounded(rect, rounding, 50, rcolor);
+      else DrawRectangle(x, y, w, h, rcolor);
+      drew_fill = true;
+
       float top = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_top, 0, NULL));
       float right = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_right, 0, NULL));
       float bottom = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_bottom, 0, NULL));
       float left = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_left, 0, NULL));
 
-      if (top > 0)
+      if (outline_uniform)
       {
-        DrawLineEx((Vector2){x, y}, (Vector2){x + w, y}, top, outline_color);
+        DrawRectangleLinesEx(rect, top, outline_color);
       }
-      
-      if (left > 0)
+      else
       {
-        DrawLineEx((Vector2){x, y}, (Vector2){x, y + h}, left, outline_color);
-      }
-
-      if (right > 0)
-      {
-        DrawLineEx((Vector2){x + w, y}, (Vector2){x + w, y + h}, right, outline_color);
-      }
-
-      if (bottom > 0)
-      {
-        DrawLineEx((Vector2){x, y + h}, (Vector2){x + w, y + h}, bottom, outline_color);
+        if (top > 0)    DrawLineEx((Vector2){x, y}, (Vector2){x + w, y}, top, outline_color);
+        if (left > 0)   DrawLineEx((Vector2){x, y}, (Vector2){x, y + h}, left, outline_color);
+        if (right > 0)  DrawLineEx((Vector2){x + w, y}, (Vector2){x + w, y + h}, right, outline_color);
+        if (bottom > 0) DrawLineEx((Vector2){x, y + h}, (Vector2){x + w, y + h}, bottom, outline_color);
       }
     }
+  }
+
+  if (!drew_fill)
+  {
+    if (rounding > 0.0) DrawRectangleRounded(rect, rounding, 50, rcolor);
+    else DrawRectangle(x, y, w, h, rcolor);
   }
 
   return mrb_nil_value();
@@ -420,7 +427,7 @@ mrb_value on_draw_text(mrb_state* mrb, mrb_value self)
   Color rcolor = raylib_color(mrb, command, "color");
   Vector2 vec2 = {x, y};
 
-  DrawTextEx(wrapper->font, str, vec2, size, 1.0, rcolor);
+  DrawTextEx(wrapper->font, str, vec2, size, hp_font_spacing(size, wrapper), rcolor);
   return mrb_nil_value();
 }
 
@@ -770,6 +777,11 @@ mrb_value on_draw_blend_mode_begin(mrb_state* mrb, mrb_value self)
   {
     BeginBlendMode(BLEND_SUBTRACT_COLORS);
   }
+  else if (strcmp(ctype, "mask") == 0)
+  {
+    rlSetBlendFactorsSeparate(RL_ZERO, RL_SRC_ALPHA, RL_ZERO, RL_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+  }
   else
   {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "Invalid blend mode");
@@ -1030,15 +1042,41 @@ mrb_value on_set_title(mrb_state* mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+mrb_value on_set_window_pos(mrb_state* mrb, mrb_value self)
+{
+  mrb_int x;
+  mrb_int y;
+  mrb_get_args(mrb, "ii", &x, &y);
+  SetWindowPosition((int)x, (int)y);
+  return mrb_nil_value();
+}
+
+mrb_value on_get_monitor_size(mrb_state* mrb, mrb_value self)
+{
+  int i = GetCurrentMonitor();
+  float w = GetMonitorWidth(i);
+  float h = GetMonitorHeight(i);
+
+  mrb_value ary = mrb_ary_new_capa(mrb, 2);
+  mrb_ary_push(mrb, ary, mrb_float_value(mrb, w));
+  mrb_ary_push(mrb, ary, mrb_float_value(mrb, h));
+  return ary;
+}
+
 void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
 {
   /* Top level callbacks */
-
   struct RProc* close_window_proc = mrb_proc_new_cfunc(mrb, on_close_window);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_close_window"), 0, NULL, mrb_obj_value(close_window_proc));
 
   struct RProc* set_title_proc = mrb_proc_new_cfunc(mrb, on_set_title);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_title"), 0, NULL, mrb_obj_value(set_title_proc));
+
+  struct RProc* set_window_pos_proc = mrb_proc_new_cfunc(mrb, on_set_window_pos);
+  mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_window_position"), 0, NULL, mrb_obj_value(set_window_pos_proc));
+
+  struct RProc* get_monitor_size_proc = mrb_proc_new_cfunc(mrb, on_get_monitor_size);
+  mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_monitor_size"), 0, NULL, mrb_obj_value(get_monitor_size_proc));
 
   struct RProc* set_cursor_proc = mrb_proc_new_cfunc(mrb, on_cursor_set);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_mouse_cursor"), 0, NULL, mrb_obj_value(set_cursor_proc));
