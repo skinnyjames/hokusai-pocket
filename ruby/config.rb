@@ -46,6 +46,8 @@ module Hokusai
     end
   end
 
+  Font = Backend::Font
+
   # Public: Runs a [Hokusai::Block](/api/Hokusai/Block) as a Game / Application
   #         Used by the C/MRuby/Raylb backend
   #
