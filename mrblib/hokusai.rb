@@ -248,7 +248,8 @@ module Hokusai
     # Returns Nothing
     attr_accessor :vertical
 
-    attr_accessor :width, :height, :x, :y, :reverse, :offset_y
+    attr_accessor :width, :height, :x, :y, :reverse, :offset_y,
+                  :justify, :align, :gap
     attr_reader :ox, :oy, :owidth, :oheight
 
     # Internal: Constructor for Hokusai::Canvas
@@ -265,6 +266,9 @@ module Hokusai
       @offset_y = 0.0
       @vertical = vertical
       @reverse = reverse
+      @justify = nil
+      @align = nil
+      @gap = 0.0
     end
 
     # Public: Resets canvas at [x,y,width, height]
@@ -283,6 +287,30 @@ module Hokusai
       self.vertical = vertical
       self.reverse = reverse
       self.offset_y = 0.0
+      self.gap  = 0.0
+      self.justify = nil
+      self.align = nil
+    end
+
+    def inset(pad)
+      self.x += pad.left
+      self.y += pad.top
+      self.width -= pad.width
+      self.height -= pad.height
+      
+      self
+    end
+
+    def justify=(value)
+      ensure_flow(value, JUSTIFY)
+
+      @justify = value
+    end
+
+    def align=(value)
+      ensure_flow(value, ALIGN)
+
+      @align = value
     end
 
     # Public: Convert a canvas to a Hokusai::Rect
@@ -306,6 +334,17 @@ module Hokusai
     # Returns boolean
     def reverse?
       reverse
+    end
+
+    private
+
+    JUSTIFY = [nil, :start, :center, :end, :between].freeze
+    ALIGN   = [nil, :start, :center, :end].freeze
+
+    def ensure_flow(value, allowed)
+      return if allowed.include?(value)
+
+      raise Hokusai::Error.new("#{value.inspect} must be one of: #{allowed.compact.map(&:inspect).join(", ")}")
     end
   end
 
@@ -1540,7 +1579,10 @@ module Hokusai
               portal = Node.new(ast)
               node = child_block_class.compile(target_ast.type, portal)
               node.add_props_from_block(target, context: ctx)
-              child_block = NodeMounter.new(node, child_block_class).mount(context: nil, providers: mount_providers.merge(ublock.providers))
+
+              providers = mount_providers.merge(ublock.providers)
+              child_block = NodeMounter.new(node, child_block_class, previous_providers: providers).mount(context: nil, providers: providers)
+              # child_block = NodeMounter.new(node, child_block_class).mount(context: nil, providers: mount_providers.merge(ublock.providers))
               child_block.node.add_styles(target.class)
               child_block.node.meta.publisher.add(target)
 
@@ -1608,10 +1650,10 @@ module Hokusai
         EOF
       end
 
-      def with_block(new_block, supercede_parent: false)
+      def with_block(new_block, supercede_parent: false, providers: nil)
         parent_block = supercede_parent ? block : parent
 
-        MountEntry.new(index, ast, new_block, parent_block, target, context: ctx, providers: mount_providers)
+        MountEntry.new(index, ast, new_block, parent_block, target, context: ctx, providers: providers || mount_providers)
       end
 
       def mount(context: nil, providers: {})
@@ -1804,7 +1846,7 @@ module Hokusai
                   break
                 end
               else
-                primary_stack.unshift sibling_entry.with_block(entry.block)
+                primary_stack.unshift sibling_entry.with_block(entry.block, providers: sibling_entry.mount_providers.merge(entry.mount_providers))
               end
             end
 
@@ -2565,6 +2607,16 @@ module Hokusai
     # Internal: Specified provisions for this block
     attr_reader :provides
 
+    def self.inherited(sub)
+      super
+      sub.instance_variable_set(:@template, @template)
+      sub.instance_variable_set(:@build_template, @build_template)
+      sub.instance_variable_set(:@uses, @uses&.dup)
+      sub.instance_variable_set(:@styles, @styles)
+      sub.instance_variable_set(:@provides, @provides&.dup)
+      sub.instance_variable_set(:@injectables, @injectables&.dup)
+    end
+
     # Public: Provide a value to be injected into any of this block's descendants
     # 
     # name - a name that descandants can use to inject this provision (Symbol)
@@ -3024,6 +3076,8 @@ module Hokusai
       node.meta.commands.clear!
     end
 
+    def before_render(canvas); end
+
     # Public: Render method.  Can be overriden but must yield the canvas parameter
     #                         in order to render this blocks template
     #
@@ -3033,6 +3087,8 @@ module Hokusai
     def render(canvas)
       yield(canvas)
     end
+
+    def before_layout(canvas) = nil
 
     # Public: Called when window is resized.  Override to change state in response to window resize
     # 
@@ -5030,6 +5086,7 @@ module Hokusai
           end
 
           canvas.reset(entry.x, entry.y, entry.w, entry.h)
+          group.block.before_render(canvas)
 
           before_render&.call([group.block, group.parent], canvas, input)
 
@@ -5127,15 +5184,78 @@ module Hokusai
       return nil if value.nil?
       str = value.to_s
       if str.end_with?("%")
-        (str[0...-1].to_f / 100.0) * total
+        (str[0...-1].to_f / 100.0 * total).round.to_f
       else
         str.to_f
       end
     end
 
     def measure(children, canvas, wrap: false)
-      x = canvas.x || 0.0
-      y = canvas.y || 0.0
+      return measure_wrap(children, canvas) if wrap
+
+      x0 = canvas.x || 0.0
+      y0 = canvas.y || 0.0
+      vertical = canvas.vertical
+      main  = vertical ? canvas.height : canvas.width
+      cross = vertical ? canvas.width : canvas.height
+      gap   = canvas.gap || 0.0
+
+      specs = children.map do |block|
+        block.before_layout(canvas)
+        meta = block.node.meta
+        z = meta.get_prop?(:z)&.to_i || 0
+        w = resolve_percent(meta.get_prop?(:width), canvas.width)
+        h = resolve_percent(meta.get_prop?(:height), canvas.height)
+        vertical ? [block, z > 0, h, w] : [block, z > 0, w, h]
+      end
+
+      flow  = specs.reject { |s| s[1] }
+      flex  = flow.count { |s| s[2].nil? }
+      fixed = flow.inject(0.0) { |acc, s| acc + (s[2] || 0.0) }
+      free  = main - fixed - gap * [flow.size - 1, 0].max
+
+      flex_size = 0.0
+      remainder = 0.0
+      last_flex = nil
+
+      if flex > 0
+        flex_size = (free / flex).floor.to_f
+        remainder = free - flex_size * flex
+        last_flex = flow.reverse.find { |s| s[2].nil? }&.first
+        free = 0.0
+      end
+
+      pos, between = case canvas.justify
+        when :center  then [free / 2, 0.0]
+        when :end     then [free, 0.0]
+        when :between then [0.0, flow.size > 1 ? free / (flow.size - 1) : 0.0]
+        else [0.0, 0.0]
+      end
+
+      specs.map do |block, out_of_flow, m, c|
+        m ||= flex_size + (block.equal?(last_flex) ? remainder : 0.0)
+        c ||= cross
+
+        cpos = case canvas.align
+          when :center then (cross - c) / 2
+          when :end    then cross - c
+          else 0.0
+        end
+
+        mp = pos.round.to_f
+        cp = cpos.round.to_f
+
+        entry = vertical ? PainterEntry.new(block, x0 + cp, y0 + mp, c, m)
+                        : PainterEntry.new(block, x0 + mp, y0 + cp, m, c)
+
+        pos += m + gap + between unless out_of_flow
+        entry.freeze
+      end
+    end
+
+    def measure_wrap(children, canvas)
+      x0 = canvas.x || 0.0
+      y0 = canvas.y || 0.0
       width = canvas.width
       height = canvas.height
       vertical = canvas.vertical
@@ -5146,61 +5266,63 @@ module Hokusai
       wsum = 0.0
       hsum = 0.0
 
-      children.each do |block|
-        z = block.node.meta.get_prop?(:z)&.to_i || 0
-        h = block.node.meta.get_prop?(:height)&.to_f
-        w = block.node.meta.get_prop?(:width)&.to_f
+      sizes = children.map do |block|
+        block.before_layout(canvas)
+        meta = block.node.meta
+        z = meta.get_prop?(:z)&.to_i || 0
+        w = resolve_percent(meta.get_prop?(:width), width)
+        h = resolve_percent(meta.get_prop?(:height), height)
 
-        next if z > 0
+        unless z > 0
+          if w
+            wsum += w
+            wcount += 1
+          end
 
-        w = resolve_percent(w, width)
-        h = resolve_percent(h, height)
+          if h
+            hsum += h
+            hcount += 1
+          end
 
-        if w
-          wsum += w
-          wcount = wcount.succ
+          count += 1
         end
 
-        if h
-          hsum += h
-          hcount = hcount.succ
-        end
-
-        count = count.succ
+        [w, h]
       end
 
       neww = width
       newh = height
 
       if vertical
-        c = (count - hcount)
-        newh = (newh - hsum)  / (c.zero? ? 1 : c)
+        c = count - hcount
+        newh = (height - hsum) / (c.zero? ? 1 : c)
       else
-        c = (count - wcount)
-        neww = (neww - wsum) / (c.zero? ? 1 : c)
+        c = count - wcount
+        neww = (width - wsum) / (c.zero? ? 1 : c)
       end
 
-      entries = []
+      x = x0
+      y = y0
 
-      children.each do |block|
-        w = block.node.meta.get_prop?(:width)&.to_f || neww
-        h = block.node.meta.get_prop?(:height)&.to_f || newh
+      children.each_with_index.map do |block, i|
+        w = sizes[i][0] || neww
+        h = sizes[i][1] || newh
 
-        if wrap && x >= width
+        if !vertical && x > x0 && x + w > x0 + width
           y += h
-          x = canvas.x
+          x = x0
         end
 
-        entries << PainterEntry.new(block, x, y, w, h).freeze
+        entry = PainterEntry.new(block, x, y, w, h).freeze
 
         if vertical
           y += h
         else
           x += w
         end
-      end
 
-      entries
+        entry
+      end
     end
 
     def capture_events(block, canvas, z: 0, hovered: false)
@@ -6823,6 +6945,8 @@ module Hokusai
     end
   end
 
+  Font = Backend::Font
+
   # Public: Runs a [Hokusai::Block](/api/Hokusai/Block) as a Game / Application
   #         Used by the C/MRuby/Raylb backend
   #
@@ -7299,6 +7423,15 @@ module Hokusai
       computed :outline, default: Hokusai::Outline.default, convert: Hokusai::Outline
       computed :outline_color, default: nil, convert: Hokusai::Color
       computed :reverse, default: false
+      computed :justify, default: nil, convert: proc(&:to_sym)
+      computed :align, default: nil, convert: proc(&:to_sym)
+      computed :gap, default: nil, convert: proc(&:to_f)
+
+      def before_render(canvas)
+        canvas.justify = justify if justify
+        canvas.align = align if align
+        canvas.gap = gap if gap
+      end
 
       def render(canvas)
         canvas.vertical = true
@@ -7338,6 +7471,15 @@ class Hokusai::Blocks::Hblock < Hokusai::Block
   computed :outline, default: Hokusai::Outline.default, convert: Hokusai::Outline
   computed :outline_color, default: nil, convert: Hokusai::Color
   computed :reverse, default: false
+  computed :justify, default: nil, convert: proc(&:to_sym)
+  computed :align, default: nil, convert: proc(&:to_sym)
+  computed :gap, default: nil, convert: proc(&:to_f)
+
+  def before_render(canvas)
+    canvas.justify = justify if justify
+    canvas.align = align if align
+    canvas.gap = gap if gap
+  end
 
   def render(canvas)
     canvas.vertical = false
@@ -7950,6 +8092,15 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
 
   computed :reverse, default: false
   computed :vertical, default: true
+  computed :justify, default: nil, convert: proc(&:to_sym)
+  computed :align, default: nil, convert: proc(&:to_sym)
+  computed :gap, default: nil, convert: proc(&:to_f)
+
+  def before_render(canvas)
+    canvas.justify = justify if justify
+    canvas.align = align if align
+    canvas.gap = gap if gap
+  end
 
   def before_updated
     width, height = compute_size
@@ -7975,13 +8126,10 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
         w += block.node.meta.get_prop?(:width)&.to_f || 0.0
       end
     else
+      w += children.sum { |block| block.node.meta.get_prop?(:width)&.to_f || 0.0 }
       h = children.map {|block| block.node.meta.get_prop?(:height)&.to_f || 0.0 }.max
     end
-
-    if @last && h < @last.height
-      h = @last.height
-    end
-
+    
     node.meta.set_prop(:height, h)
 
     [w, h]
@@ -7990,8 +8138,8 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
   def render(canvas)
     canvas.vertical = vertical
     canvas.reverse = (reverse == true || reverse == "true")
-    @last = canvas
-
+    
+    
     yield canvas
   end
 end
@@ -8001,6 +8149,10 @@ class Hokusai::Blocks::Panel < Hokusai::Block
     [template]
       hblock {
         :background="background"
+        :rounding="rounding"
+        :outline="outline"
+        :outline_color="outline_color"
+        :padding="padding"
         @wheel="wheel_handle"
         @click="drag_start"
         @mousemove="drag_update"
@@ -8019,6 +8171,7 @@ class Hokusai::Blocks::Panel < Hokusai::Block
             :background="scroll_background"
             :control_color="scroll_color"
             :control_height="scroll_control_height"
+            :control_padding="scroll_control_padding"
           }
   EOF
 
@@ -8036,7 +8189,13 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   computed :scroll_background, default: nil, convert: Hokusai::Color
   computed :scroll_color, default: nil, convert: Hokusai::Color
   computed :scroll_page_buffer, default: 2.0, convert: proc(&:to_f)
+  computed :scroll_control_padding, default: 2.0, convert: proc(&:to_f)
+
   computed :background, default: nil, convert: Hokusai::Color
+  computed :rounding, default: 0.0, convert: proc(&:to_f)
+  computed :outline, default: 0.0, convert: Hokusai::Outline
+  computed :outline_color, default: [0,0,0,0], convert: Hokusai::Color
+  computed :padding, default: [0.0, 0.0, 0.0, 0.0], convert: Hokusai::Padding
   computed :autoclip, default: true
   computed :autoscroll, default: true
 
@@ -8046,8 +8205,9 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   provide :panel_top, :panel_top
   provide :panel_control, :panel_control
   provide :panel_autoclip, :autoclip
+  provide :panel_bounds, :panel_bounds
 
-  attr_accessor :top, :panel_height, :scroll_y, :scroll_percent,
+  attr_accessor :top, :panel_height, :scroll_y, :scroll_percent, :panel_bounds,
                 :scroll_goto_y, :clipped_offset, :clipped_content_height, :display_offset
 
   def initialize(**args)
@@ -8065,6 +8225,26 @@ class Hokusai::Blocks::Panel < Hokusai::Block
 
   def panel_control
     self
+  end
+
+  def scroll_into_view(item_top, item_bottom)
+    span = panel_content_height - panel_height
+    return if span <= 0
+
+    # item position within the content, independent of the current scroll
+    top = item_top - panel_top + display_offset
+    bottom = item_bottom - panel_top + display_offset
+    current = offset
+
+    target =
+      if top < current then top
+      elsif bottom > current + panel_height then bottom - panel_height
+      else return
+      end
+
+    self.scroll_percent = (target / span).clamp(0.0, 1.0)
+    self.scroll_y = panel_top + scroll_percent * (panel_height - scroll_control_height)
+    self.scroll_goto_y = scroll_y 
   end
   
   def on_keypress(event)
@@ -8202,8 +8382,10 @@ class Hokusai::Blocks::Panel < Hokusai::Block
       self.clipped_content_height = panel_height
     else
     # if panel_height != clipped_content_height || clipped_content_height.zero? || (height > clipped_content_height || height > 0)
-      self.clipped_content_height = height
+      self.clipped_content_height = height + padding.height
     end
+
+    emit("height_updated", clipped_content_height)
   end
 
   def offset
@@ -8247,6 +8429,7 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   def render(canvas)
     self.top ||= canvas.y
     self.panel_height = canvas.height
+    self.panel_bounds = [canvas.y, canvas.y + canvas.height]
 
     target = offset
     self.display_offset += (target - display_offset) * 0.5
@@ -12815,6 +12998,14 @@ module Hokusai
   # **Backend:** Provides the mouse position callback
   def self.on_set_mouse_position(&block)
     @on_set_mouse_position = block
+  end
+
+  def self.monitor_size
+    @on_monitor_size&.call
+  end
+
+  def self.on_monitor_size(&block)
+    @on_monitor_size = block
   end
 
   # Public: Sets the mouse position
