@@ -7,6 +7,7 @@ require_relative './hokusai/node'
 require_relative "./hokusai/node_builder"
 require_relative './hokusai/block'
 require_relative './hokusai/commands'
+require_relative './hokusai/font'
 require_relative './hokusai/registry'
 require_relative './hokusai/event'
 require_relative './hokusai/painter'
@@ -52,6 +53,8 @@ require_relative './hokusai/blocks/center'
 require_relative './hokusai/blocks/tooltip'
 require_relative './hokusai/blocks/icon'
 require_relative './hokusai/blocks/dropdown'
+
+require_relative './hokusai/deps'
 
 require_relative './patches'
 require_relative './build_templates'
@@ -133,6 +136,11 @@ module Hokusai
 
   def self.tmpdir=(val)
     @tmpdir = val
+  end
+
+  # Public: Access the dependency registry
+  def self.deps
+    @deps ||= Deps::Proxy.new(Deps::Sandbox)
   end
 
   # Public: Access the font registry

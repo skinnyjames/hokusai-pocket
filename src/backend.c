@@ -48,7 +48,7 @@ static bool was_touching = false;
 static mrb_sym hp_sym_x, hp_sym_y, hp_sym_width, hp_sym_height;
 static mrb_sym hp_sym_color, hp_sym_red, hp_sym_blue, hp_sym_green, hp_sym_alpha;
 static mrb_sym hp_sym_outline, hp_sym_padding, hp_sym_top, hp_sym_right, hp_sym_bottom, hp_sym_left;
-static mrb_sym hp_sym_font, hp_sym_fonts, hp_sym_content, hp_sym_size, hp_sym_active;
+static mrb_sym hp_sym_font, hp_sym_fonts, hp_sym_value, hp_sym_content, hp_sym_size, hp_sym_active;
 static mrb_sym hp_sym_ex, hp_sym_ey, hp_sym_type, hp_sym_coords;
 static mrb_sym hp_sym_linear, hp_sym_bezier, hp_sym_catmullrom, hp_sym_bspline;
 static mrb_sym hp_key_syms[110];
@@ -67,6 +67,17 @@ static Vector2* hp_poly_reserve(mrb_state* mrb, mrb_int n)
     hp_poly_cap = cap;
   }
   return hp_poly_buf;
+}
+
+static mrb_value hp_resolve_font(mrb_state* mrb, mrb_value font)
+{
+  if (!mrb_nil_p(font) && mrb_respond_to(mrb, font, hp_sym_value))
+  {
+    font = mrb_funcall_argv(mrb, font, hp_sym_value, 0, NULL);
+    hp_handle_error(mrb);
+  }
+
+  return font;
 }
 
 void hp_init_syms(mrb_state* mrb)
@@ -96,6 +107,7 @@ void hp_init_syms(mrb_state* mrb)
 
   hp_sym_font = mrb_intern_lit(mrb, "font");
   hp_sym_fonts = mrb_intern_lit(mrb, "fonts");
+  hp_sym_value = mrb_intern_lit(mrb, "value");
   hp_sym_content = mrb_intern_lit(mrb, "content");
   hp_sym_size = mrb_intern_lit(mrb, "size");
   hp_sym_active = mrb_intern_lit(mrb, "active");
@@ -406,6 +418,7 @@ mrb_value on_draw_text(mrb_state* mrb, mrb_value self)
     used = font;
   }
 
+  used = hp_resolve_font(mrb, used);
   hp_font_wrapper* wrapper = hp_font_get(mrb, used);
   
   int x = mrb_int(mrb, mrb_float_to_integer(mrb, mrb_funcall_argv(mrb, command, hp_sym_x, 0, NULL)));
@@ -1466,10 +1479,12 @@ if (use_speech)
     InitAudioDevice();
   }
 
+  struct RClass* hokusai_backend = mrb_class_get_under(mrb, hokusai_module, "Backend");
+  mrb_funcall(mrb, mrb_obj_value(hokusai_backend), "load_dependency_assets", 0, NULL);
   mrb_value block = mrb_funcall_argv(mrb, app, mrb_intern_lit(mrb, "mount"), 0, NULL);
-
   mrb_value after_load_proc = mrb_funcall_argv(mrb, config, mrb_intern_lit(mrb, "after_load_cb"), 0, NULL);
   if(!mrb_nil_p(after_load_proc)) mrb_funcall_argv(mrb, after_load_proc, mrb_intern_lit(mrb, "call"), 0, NULL);
+
   // SetTraceLogLevel(LOG_ERROR); 
   while(!WindowShouldClose() && hp_running)
   {
