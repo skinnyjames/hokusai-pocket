@@ -46,8 +46,6 @@ module Hokusai
     end
   end
 
-  Font = Backend::Font
-
   # Public: Runs a [Hokusai::Block](/api/Hokusai/Block) as a Game / Application
   #         Used by the C/MRuby/Raylb backend
   #
@@ -81,6 +79,17 @@ module Hokusai
 
       obj = new(klass, config)
       obj.run
+    end
+
+    # Internal: Hook for Hokusai::Deps::Loader to register assets
+    # 
+    ## block - a callback to register assets
+    def self.on_dependency_assets(&block)
+      @on_dependency_assets = block
+    end
+
+    def self.load_dependency_assets
+      @on_dependency_assets.call
     end
 
     attr_reader :app, :config
