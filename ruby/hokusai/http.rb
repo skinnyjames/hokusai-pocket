@@ -59,11 +59,30 @@ module Hokusai
     end
 
     class Response
-      attr_accessor :code, :status
+      attr_accessor :code, :status, :headers
       def initialize
         @code = nil
         @status = nil
+        @headers = {}
         @body = ResponseBody.new
+      end
+
+      def follow!(reciever = self, &block)
+        if code == 301 || code == 302 || code == 303
+          location = headers["Location"]
+
+          req = Hokusai::Request.init(self, location)
+          req.execute("/", {method: "GET"}) do |res|
+            @code = res.code
+            @status = res.status
+            @headers = res.headers
+            @body = res.body
+
+            res.follow!(reciever, &block)
+          end
+        else
+          block.call(self)
+        end
       end
 
       def body
