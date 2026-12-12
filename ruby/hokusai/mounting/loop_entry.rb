@@ -224,7 +224,10 @@ module Hokusai
               portal = Node.new(ast)
               node = child_block_class.compile(target_ast.type, portal)
               node.add_props_from_block(target, context: ctx)
-              child_block = NodeMounter.new(node, child_block_class).mount(context: nil, providers: mount_providers.merge(ublock.providers))
+
+              providers = mount_providers.merge(ublock.providers)
+              child_block = NodeMounter.new(node, child_block_class, previous_providers: providers).mount(context: nil, providers: providers)
+              # child_block = NodeMounter.new(node, child_block_class).mount(context: nil, providers: mount_providers.merge(ublock.providers))
               child_block.node.add_styles(target.class)
               child_block.node.meta.publisher.add(target)
 

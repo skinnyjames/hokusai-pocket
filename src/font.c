@@ -172,7 +172,7 @@ mrb_value hp_font_from_ext(mrb_state* mrb, mrb_value self)
     mrb_raisef(mrb, E_RUNTIME_ERROR, "Font.from_ext: could not load %s", cpath);
   }
  
-  SetTextureFilter(font.texture, TEXTURE_FILTER_POINT);
+  SetTextureFilter(font.texture, TEXTURE_FILTER_BILINEAR);
  
   hp_font_wrapper* wrapper;
   mrb_value obj = mrb_funcall(mrb, self, "new", 0, NULL);
@@ -232,10 +232,11 @@ mrb_value hp_font_from_ext(mrb_state* mrb, mrb_value self)
 
 float hp_font_spacing(int height, hp_font_wrapper* wrapper)
 {
-  int size = height;//wrapper->size;
-  if (size < 10) size = 10;
-  float hey = (1.0 * size) / (wrapper->size == 0 ? 1.0 : (1.0 * wrapper->size));
-  return hey;
+  return 0.0f;
+  // int size = height;//wrapper->size;
+  // if (size < 10) size = 10;
+  // float hey = (1.0 * size) / (wrapper->size == 0 ? 1.0 : (1.0 * wrapper->size));
+  // return hey;
 }
 
 mrb_value hp_font_measure(mrb_state* mrb, mrb_value self)
@@ -258,7 +259,7 @@ mrb_value hp_font_measure(mrb_state* mrb, mrb_value self)
   }
   else if (vec2.x > 0.0) 
   {
-    x = vec2.x + 1.0;
+    x = vec2.x;
   }
 
   mrb_ary_push(mrb, arr, mrb_float_value(mrb, x));
@@ -318,7 +319,8 @@ mrb_value hp_font_measure_char(mrb_state* mrb, mrb_value self)
   float base_size = mrb_float(mrb_ary_entry(arr, 0));
   float w = mrb_float(mrb_ary_entry(arr, 1));
   int s = mrb_integer(size);
-  return mrb_float_value(mrb,  ((1.0 * s) / base_size) * w + 1.0);
+  
+  return mrb_float_value(mrb,  ((1.0 * s) / base_size) * w);
 }
 
 mrb_value hp_font_height(mrb_state* mrb, mrb_value self)

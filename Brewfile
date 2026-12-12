@@ -720,6 +720,7 @@ spec("hokusai-pocket") do |config|
               conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
               conf.gem github: "skinnyjames/mruby-bin-barista", branch: "main"
               conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
+              conf.gem github: "Asmod4n/mruby-libdeflate", branch: "main"
               conf.gem core: "mruby-regexp"
 
               #{gem_config}
@@ -735,6 +736,7 @@ spec("hokusai-pocket") do |config|
                 conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
                 conf.gem github: "skinnyjames/mruby-bin-barista", branch: "main"
                 conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
+                conf.gem github: "Asmod4n/mruby-libdeflate", branch: "main"
                 conf.gem core: "mruby-regexp"
 
                 #{gem_config}
@@ -1083,6 +1085,10 @@ spec("hokusai-pocket") do |config|
         code = ruby_file(out)
 
         begin
+          if File.exist?("Pocketfile")
+            Hokusai::Deps::Loader.from("Pocketfile")
+          end
+
           eval code, top
         rescue => e
           lines = code.split("\n")
@@ -1169,6 +1175,63 @@ spec("hokusai-pocket") do |config|
 
       gcc("-O2 -Wall #{ENV["CFLAGS"]} -g #{includes(args)} -I. -o ../../dist/#{outfile}/#{outfile} #{outfile}.c -L. #{links(args)} #{ENV["LDFLAGS"]} #{frameworks(args)}", chdir: "vendor/build")
       command("cp -Rf #{assets} dist/#{outfile}/#{assets}") unless assets.nil?
+    end
+  end
+
+  task "install" do |args|
+    def build
+      ruby do
+        manifest_path = args[:manifest] || "Pocketifle"
+        workers = args[:workers] || 3
+        locked = File.exist?("hokusai.lock") ? JSON.parse(File.read("hokusai.lock")) : {}
+        manifest = Hokusai::Deps::Manifest.new(manifest_path, lock: locked)
+        orchestrator = Hokusai::Deps::Orchestrator.new(manifest.registry, workers: workers, locked: locked)
+
+        orchestrator.on_run_start do
+          puts "#{name} run started"
+        end
+
+        orchestrator.on_task_start do |task|
+          puts "#{name}::#{task} started"
+        end
+
+        orchestrator.on_task_failed do |task, ex|
+          puts "#{name}::#{task} failed #{ex}".red
+        end
+
+        orchestrator.on_task_succeed do |task|
+          puts "#{name}::#{task} succeeded!".green
+
+          # registry.dependents(task).each do |dependent|
+          #   dep = dependent.dependencies.find { |d| d.name == task }
+          #   lock = {}
+          #   dep.write(lock)
+          #   locked[dependent.name] ||= {}
+          #   locked[dependent.name][dep.name] = lock
+          # end
+
+          # registry[task].dependencies.each do |dependency|
+          #   lock = {}
+          #   dependency.write(lock)
+          #   locked[task] ||= {}
+          #   locked[task][dependency.name] = lock
+          # end
+
+          # ::File.open("hokusai.lock", "w") { |io| io << locked.to_json }
+        end
+
+        orchestrator.on_run_finished do
+          # ::File.open("hokusai.lock", "w") { |io| io << locked.to_json }
+        end
+
+        orchestrator.on_unblocked do |unblock|
+          if ENV["LOG_LEVEL"] == "debug"
+            puts unblock.to_s
+          end
+        end
+
+        orchestrator.execute
+      end
     end
   end
 

@@ -13,6 +13,15 @@ module Hokusai
       computed :outline, default: Hokusai::Outline.default, convert: Hokusai::Outline
       computed :outline_color, default: nil, convert: Hokusai::Color
       computed :reverse, default: false
+      computed :justify, default: nil, convert: proc(&:to_sym)
+      computed :align, default: nil, convert: proc(&:to_sym)
+      computed :gap, default: nil, convert: proc(&:to_f)
+
+      def before_render(canvas)
+        canvas.justify = justify if justify
+        canvas.align = align if align
+        canvas.gap = gap if gap
+      end
 
       def render(canvas)
         canvas.vertical = true

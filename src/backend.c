@@ -48,14 +48,45 @@ static bool was_touching = false;
 static mrb_sym hp_sym_x, hp_sym_y, hp_sym_width, hp_sym_height;
 static mrb_sym hp_sym_color, hp_sym_red, hp_sym_blue, hp_sym_green, hp_sym_alpha;
 static mrb_sym hp_sym_outline, hp_sym_padding, hp_sym_top, hp_sym_right, hp_sym_bottom, hp_sym_left;
-static mrb_sym hp_sym_font, hp_sym_fonts, hp_sym_content, hp_sym_size, hp_sym_active;
+static mrb_sym hp_sym_font, hp_sym_fonts, hp_sym_value, hp_sym_content, hp_sym_size, hp_sym_active;
+static mrb_sym hp_sym_ex, hp_sym_ey, hp_sym_type, hp_sym_coords;
+static mrb_sym hp_sym_linear, hp_sym_bezier, hp_sym_catmullrom, hp_sym_bspline;
 static mrb_sym hp_key_syms[110];
 static struct RClass* hp_hokusai_mod;
+
+static Vector2* hp_poly_buf = NULL;
+static mrb_int hp_poly_cap = 0;
+
+static Vector2* hp_poly_reserve(mrb_state* mrb, mrb_int n)
+{
+  if (n > hp_poly_cap) {
+    mrb_int cap = hp_poly_cap ? hp_poly_cap : 64;
+    while (cap < n) cap *= 2;
+    Vector2* buf = mrb_realloc(mrb, hp_poly_buf, sizeof(Vector2) * cap);
+    hp_poly_buf = buf;
+    hp_poly_cap = cap;
+  }
+  return hp_poly_buf;
+}
+
+static mrb_value hp_resolve_font(mrb_state* mrb, mrb_value font)
+{
+  if (!mrb_nil_p(font) && mrb_respond_to(mrb, font, hp_sym_value))
+  {
+    font = mrb_funcall_argv(mrb, font, hp_sym_value, 0, NULL);
+    hp_handle_error(mrb);
+  }
+
+  return font;
+}
 
 void hp_init_syms(mrb_state* mrb)
 {
   hp_sym_x = mrb_intern_lit(mrb, "x");
   hp_sym_y = mrb_intern_lit(mrb, "y");
+  hp_sym_ex = mrb_intern_lit(mrb, "ex");
+  hp_sym_ey = mrb_intern_lit(mrb, "ey");
+  hp_sym_coords = mrb_intern_lit(mrb, "coords");
   hp_sym_width = mrb_intern_lit(mrb, "width");
   hp_sym_height = mrb_intern_lit(mrb, "height");
   hp_sym_color = mrb_intern_lit(mrb, "color");
@@ -69,8 +100,14 @@ void hp_init_syms(mrb_state* mrb)
   hp_sym_left = mrb_intern_lit(mrb, "left");
   hp_sym_outline = mrb_intern_lit(mrb, "outline");
   hp_sym_padding = mrb_intern_lit(mrb, "padding");
+  hp_sym_linear = mrb_intern_lit(mrb, "linear");
+  hp_sym_bezier = mrb_intern_lit(mrb, "bezier");
+  hp_sym_catmullrom = mrb_intern_lit(mrb, "catmull");
+  hp_sym_bspline = mrb_intern_lit(mrb, "bspline");
+
   hp_sym_font = mrb_intern_lit(mrb, "font");
   hp_sym_fonts = mrb_intern_lit(mrb, "fonts");
+  hp_sym_value = mrb_intern_lit(mrb, "value");
   hp_sym_content = mrb_intern_lit(mrb, "content");
   hp_sym_size = mrb_intern_lit(mrb, "size");
   hp_sym_active = mrb_intern_lit(mrb, "active");
@@ -80,6 +117,11 @@ void hp_init_syms(mrb_state* mrb)
   { 
     hp_key_syms[i] = mrb_intern_cstr(mrb, key_codes[i]); 
   }
+}
+
+static inline float hp_float(mrb_state* mrb, mrb_value v)
+{
+  return (float)mrb_as_float(mrb, v);
 }
 
 uint64_t char_cache_hash(const void* item, uint64_t seed0, uint64_t seed1)
@@ -213,6 +255,50 @@ mrb_value on_draw_circle(mrb_state* mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+mrb_value on_draw_line(mrb_state* mrb, mrb_value self)
+{
+  mrb_value command;
+  mrb_get_args(mrb, "o", &command);
+  float x = mrb_float(mrb_funcall_argv(mrb, command, hp_sym_x, 0, NULL));
+  float y = mrb_float(mrb_funcall_argv(mrb, command, hp_sym_y, 0, NULL));
+  float ex = mrb_float(mrb_funcall_argv(mrb, command, hp_sym_ex, 0, NULL));
+  float ey = mrb_float(mrb_funcall_argv(mrb, command, hp_sym_ey, 0, NULL));
+  float width = hp_float(mrb, mrb_funcall_argv(mrb, command, hp_sym_width, 0, NULL));
+  Color rcolor = raylib_color(mrb, command, "color");
+
+  DrawLineEx((Vector2){x, y}, (Vector2){ex,ey}, width, rcolor);
+  return mrb_nil_value();
+}
+
+
+mrb_value on_draw_polyline(mrb_state* mrb, mrb_value self)
+{
+  mrb_value command;
+  mrb_get_args(mrb, "o", &command);
+
+  mrb_value coords = mrb_funcall_argv(mrb, command, hp_sym_coords, 0, NULL);
+  mrb_int n = RARRAY_LEN(coords);
+  if (n < 2) return mrb_nil_value();
+
+  Vector2* pts = hp_poly_reserve(mrb, n);
+  for (mrb_int i = 0; i < n; i++) {
+    mrb_value pt = mrb_ary_ref(mrb, coords, i);
+    pts[i].x = (float)mrb_as_float(mrb, mrb_ary_ref(mrb, pt, 0));
+    pts[i].y = (float)mrb_as_float(mrb, mrb_ary_ref(mrb, pt, 1));
+  }
+
+  float width = (float)mrb_as_float(mrb, mrb_funcall_argv(mrb, command, hp_sym_width, 0, NULL));
+  Color color = raylib_color(mrb, command, "color");
+  mrb_sym type = mrb_symbol(mrb_funcall_argv(mrb, command, mrb_intern_lit(mrb, "type"), 0, NULL));
+
+  if (type == hp_sym_linear)          DrawSplineLinear(pts, (int)n, width, color);
+  else if (type == hp_sym_bezier)     DrawSplineBezierCubic(pts, (int)n, width, color);
+  else if (type == hp_sym_bspline)    DrawSplineBasis(pts, (int)n, width, color);
+  else if (type == hp_sym_catmullrom) DrawSplineCatmullRom(pts, (int)n, width, color);
+
+  return mrb_nil_value();
+}
+
 mrb_value on_draw_rect(mrb_state* mrb, mrb_value self)
 {
   mrb_value command;
@@ -244,63 +330,70 @@ mrb_value on_draw_rect(mrb_state* mrb, mrb_value self)
 
   if (!inside_scissori(x, y, h)) return mrb_nil_value();
 
-  Color rcolor = raylib_color(mrb, command, "color");  
-  if (rounding > 0.0)
-  {
-    Rectangle rect = {x, y, w, h};
-    DrawRectangleRounded(rect, rounding, 50, rcolor);
-  }
-  else
-  {
-    DrawRectangle(x, y, w, h, rcolor);
-  }
+  Color rcolor = raylib_color(mrb, command, "color");
+  Rectangle rect = {x, y, w, h};
+
+  bool drew_fill = false;
 
   if (has_outline)
   {
     bool outline_uniform = mrb_bool(mrb_funcall_argv(mrb, command, mrb_intern_lit(mrb, "outline_uniform?"), 0, NULL));
     mrb_value outline = mrb_funcall_argv(mrb, command, mrb_intern_lit(mrb, "outline"), 0, NULL);
     Color outline_color = raylib_color(mrb, command, "outline_color");
-    Rectangle rect = {x, y, w, h};
 
-    if (outline_uniform && outline_color.a > 0)
+    if (outline_uniform && outline_color.a > 0 && rounding > 0.0)
     {
-      float top = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_top, 0, NULL));
-      if (rounding > 0.0)
+      float t = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_top, 0, NULL));
+
+      if (rcolor.a == 0)
       {
-        DrawRectangleRoundedLinesEx(rect, rounding, 50, top, outline_color);
+        // transparent fill: draw only the ring
+        DrawRectangleRoundedLinesEx(rect, rounding, 50, t, outline_color);
       }
       else
       {
-        DrawRectangleLinesEx(rect, top, outline_color);
+        float short_side = w < h ? w : h;
+        float radius = rounding * short_side / 2.0f;
+        float inner_w = w - t * 2.0f;
+        float inner_h = h - t * 2.0f;
+        float inner_short = inner_w < inner_h ? inner_w : inner_h;
+        float inner_radius = radius - t > 0.0f ? radius - t : 0.0f;
+        float inner_rounding = inner_short > 0.0f ? (inner_radius * 2.0f / inner_short) : 0.0f;
+
+        DrawRectangleRounded(rect, rounding, 50, outline_color);
+        DrawRectangleRounded((Rectangle){x + t, y + t, inner_w, inner_h}, inner_rounding, 50, rcolor);
       }
+      drew_fill = true;
     }
     else if (outline_color.a > 0)
     {
+      if (rounding > 0.0) DrawRectangleRounded(rect, rounding, 50, rcolor);
+      else DrawRectangle(x, y, w, h, rcolor);
+      drew_fill = true;
+
       float top = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_top, 0, NULL));
       float right = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_right, 0, NULL));
       float bottom = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_bottom, 0, NULL));
       float left = mrb_float(mrb_funcall_argv(mrb, outline, hp_sym_left, 0, NULL));
 
-      if (top > 0)
+      if (outline_uniform)
       {
-        DrawLineEx((Vector2){x, y}, (Vector2){x + w, y}, top, outline_color);
+        DrawRectangleLinesEx(rect, top, outline_color);
       }
-      
-      if (left > 0)
+      else
       {
-        DrawLineEx((Vector2){x, y}, (Vector2){x, y + h}, left, outline_color);
-      }
-
-      if (right > 0)
-      {
-        DrawLineEx((Vector2){x + w, y}, (Vector2){x + w, y + h}, right, outline_color);
-      }
-
-      if (bottom > 0)
-      {
-        DrawLineEx((Vector2){x, y + h}, (Vector2){x + w, y + h}, bottom, outline_color);
+        if (top > 0)    DrawLineEx((Vector2){x, y}, (Vector2){x + w, y}, top, outline_color);
+        if (left > 0)   DrawLineEx((Vector2){x, y}, (Vector2){x, y + h}, left, outline_color);
+        if (right > 0)  DrawLineEx((Vector2){x + w, y}, (Vector2){x + w, y + h}, right, outline_color);
+        if (bottom > 0) DrawLineEx((Vector2){x, y + h}, (Vector2){x + w, y + h}, bottom, outline_color);
       }
     }
+  }
+
+  if (!drew_fill)
+  {
+    if (rounding > 0.0) DrawRectangleRounded(rect, rounding, 50, rcolor);
+    else DrawRectangle(x, y, w, h, rcolor);
   }
 
   return mrb_nil_value();
@@ -325,6 +418,7 @@ mrb_value on_draw_text(mrb_state* mrb, mrb_value self)
     used = font;
   }
 
+  used = hp_resolve_font(mrb, used);
   hp_font_wrapper* wrapper = hp_font_get(mrb, used);
   
   int x = mrb_int(mrb, mrb_float_to_integer(mrb, mrb_funcall_argv(mrb, command, hp_sym_x, 0, NULL)));
@@ -346,7 +440,7 @@ mrb_value on_draw_text(mrb_state* mrb, mrb_value self)
   Color rcolor = raylib_color(mrb, command, "color");
   Vector2 vec2 = {x, y};
 
-  DrawTextEx(wrapper->font, str, vec2, size, 1.0, rcolor);
+  DrawTextEx(wrapper->font, str, vec2, size, hp_font_spacing(size, wrapper), rcolor);
   return mrb_nil_value();
 }
 
@@ -696,6 +790,11 @@ mrb_value on_draw_blend_mode_begin(mrb_state* mrb, mrb_value self)
   {
     BeginBlendMode(BLEND_SUBTRACT_COLORS);
   }
+  else if (strcmp(ctype, "mask") == 0)
+  {
+    rlSetBlendFactorsSeparate(RL_ZERO, RL_SRC_ALPHA, RL_ZERO, RL_SRC_ALPHA, RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+  }
   else
   {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "Invalid blend mode");
@@ -956,15 +1055,41 @@ mrb_value on_set_title(mrb_state* mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+mrb_value on_set_window_pos(mrb_state* mrb, mrb_value self)
+{
+  mrb_int x;
+  mrb_int y;
+  mrb_get_args(mrb, "ii", &x, &y);
+  SetWindowPosition((int)x, (int)y);
+  return mrb_nil_value();
+}
+
+mrb_value on_get_monitor_size(mrb_state* mrb, mrb_value self)
+{
+  int i = GetCurrentMonitor();
+  float w = GetMonitorWidth(i);
+  float h = GetMonitorHeight(i);
+
+  mrb_value ary = mrb_ary_new_capa(mrb, 2);
+  mrb_ary_push(mrb, ary, mrb_float_value(mrb, w));
+  mrb_ary_push(mrb, ary, mrb_float_value(mrb, h));
+  return ary;
+}
+
 void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
 {
   /* Top level callbacks */
-
   struct RProc* close_window_proc = mrb_proc_new_cfunc(mrb, on_close_window);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_close_window"), 0, NULL, mrb_obj_value(close_window_proc));
 
   struct RProc* set_title_proc = mrb_proc_new_cfunc(mrb, on_set_title);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_title"), 0, NULL, mrb_obj_value(set_title_proc));
+
+  struct RProc* set_window_pos_proc = mrb_proc_new_cfunc(mrb, on_set_window_pos);
+  mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_window_position"), 0, NULL, mrb_obj_value(set_window_pos_proc));
+
+  struct RProc* get_monitor_size_proc = mrb_proc_new_cfunc(mrb, on_get_monitor_size);
+  mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_monitor_size"), 0, NULL, mrb_obj_value(get_monitor_size_proc));
 
   struct RProc* set_cursor_proc = mrb_proc_new_cfunc(mrb, on_cursor_set);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_mouse_cursor"), 0, NULL, mrb_obj_value(set_cursor_proc));
@@ -997,6 +1122,14 @@ void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
   struct RProc* circle_proc = mrb_proc_new_cfunc(mrb, on_draw_circle);
   mrb_funcall_with_block(mrb, mrb_obj_value(circle_class), mrb_intern_lit(mrb, "on_draw"), 0, NULL, mrb_obj_value(circle_proc));
   
+  struct RClass* line_class = mrb_class_get_under(mrb, com_class, "Line");
+  struct RProc* line_proc = mrb_proc_new_cfunc(mrb, on_draw_line);
+  mrb_funcall_with_block(mrb, mrb_obj_value(line_class), mrb_intern_lit(mrb, "on_draw"), 0, NULL, mrb_obj_value(line_proc));
+
+  struct RClass* polyline_class = mrb_class_get_under(mrb, com_class, "Polyline");
+  struct RProc* polyline_proc = mrb_proc_new_cfunc(mrb, on_draw_polyline);
+  mrb_funcall_with_block(mrb, mrb_obj_value(polyline_class), mrb_intern_lit(mrb, "on_draw"), 0, NULL, mrb_obj_value(polyline_proc));
+
   struct RClass* rect_class = mrb_class_get_under(mrb, com_class, "Rectangle");
   struct RProc* rect_proc = mrb_proc_new_cfunc(mrb, on_draw_rect);
   mrb_funcall_with_block(mrb, mrb_obj_value(rect_class), mrb_intern_lit(mrb, "on_draw"), 0, NULL, mrb_obj_value(rect_proc));
@@ -1346,10 +1479,12 @@ if (use_speech)
     InitAudioDevice();
   }
 
+  struct RClass* hokusai_backend = mrb_class_get_under(mrb, hokusai_module, "Backend");
+  mrb_funcall(mrb, mrb_obj_value(hokusai_backend), "load_dependency_assets", 0, NULL);
   mrb_value block = mrb_funcall_argv(mrb, app, mrb_intern_lit(mrb, "mount"), 0, NULL);
-
   mrb_value after_load_proc = mrb_funcall_argv(mrb, config, mrb_intern_lit(mrb, "after_load_cb"), 0, NULL);
   if(!mrb_nil_p(after_load_proc)) mrb_funcall_argv(mrb, after_load_proc, mrb_intern_lit(mrb, "call"), 0, NULL);
+
   // SetTraceLogLevel(LOG_ERROR); 
   while(!WindowShouldClose() && hp_running)
   {

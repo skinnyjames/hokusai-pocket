@@ -81,6 +81,17 @@ module Hokusai
       obj.run
     end
 
+    # Internal: Hook for Hokusai::Deps::Loader to register assets
+    # 
+    ## block - a callback to register assets
+    def self.on_dependency_assets(&block)
+      @on_dependency_assets = block
+    end
+
+    def self.load_dependency_assets
+      @on_dependency_assets.call
+    end
+
     attr_reader :app, :config
 
     # Internal: constructor for Backend

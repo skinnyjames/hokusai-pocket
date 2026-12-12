@@ -140,8 +140,8 @@ module Hokusai
     #
     # name - font name
     # font - a Hokusai::Backend::Font
-    def register(name, font)
-      raise Hokusai::Error.new("Font #{name} already registered") if fonts[name]
+    def register(name, font, override: false)
+      raise Hokusai::Error.new("Font #{name} already registered") if fonts[name] && !override
 
       fonts[name] = font
     end
@@ -171,6 +171,8 @@ module Hokusai
     # 
     # Returns Hokusai::Backend::Font or nil
     def get(name)
+      return fonts[name].value if fonts[name].is_a?(Hokusai::Font)
+
       fonts[name]
     end
 
@@ -178,7 +180,7 @@ module Hokusai
     #
     # Returns a Hokusai::Backend::Font or nil
     def active
-      fonts[active_font]
+      get(active_font)
     end
   end
 end

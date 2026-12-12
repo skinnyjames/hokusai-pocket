@@ -248,7 +248,8 @@ module Hokusai
     # Returns Nothing
     attr_accessor :vertical
 
-    attr_accessor :width, :height, :x, :y, :reverse, :offset_y
+    attr_accessor :width, :height, :x, :y, :reverse, :offset_y,
+                  :justify, :align, :gap
     attr_reader :ox, :oy, :owidth, :oheight
 
     # Internal: Constructor for Hokusai::Canvas
@@ -265,6 +266,9 @@ module Hokusai
       @offset_y = 0.0
       @vertical = vertical
       @reverse = reverse
+      @justify = nil
+      @align = nil
+      @gap = 0.0
     end
 
     # Public: Resets canvas at [x,y,width, height]
@@ -283,6 +287,30 @@ module Hokusai
       self.vertical = vertical
       self.reverse = reverse
       self.offset_y = 0.0
+      self.gap  = 0.0
+      self.justify = nil
+      self.align = nil
+    end
+
+    def inset(pad)
+      self.x += pad.left
+      self.y += pad.top
+      self.width -= pad.width
+      self.height -= pad.height
+      
+      self
+    end
+
+    def justify=(value)
+      ensure_flow(value, JUSTIFY)
+
+      @justify = value
+    end
+
+    def align=(value)
+      ensure_flow(value, ALIGN)
+
+      @align = value
     end
 
     # Public: Convert a canvas to a Hokusai::Rect
@@ -306,6 +334,17 @@ module Hokusai
     # Returns boolean
     def reverse?
       reverse
+    end
+
+    private
+
+    JUSTIFY = [nil, :start, :center, :end, :between].freeze
+    ALIGN   = [nil, :start, :center, :end].freeze
+
+    def ensure_flow(value, allowed)
+      return if allowed.include?(value)
+
+      raise Hokusai::Error.new("#{value.inspect} must be one of: #{allowed.compact.map(&:inspect).join(", ")}")
     end
   end
 
@@ -815,8 +854,8 @@ module Hokusai
 
       def finish
         @finished = true
-        @io ||= File.open(@tmp, "w")
-        @io.close
+        # @io ||= File.open(@tmp, "w")
+        # @io.close
       end
 
       # Public: Reads a buffered stream of (chunk_size) into (block)
@@ -842,6 +881,7 @@ module Hokusai
       
       # Public: Get this response body as a string
       def all
+        io = File.open(@tmp, "r")
         io.read
       ensure
         io.close if io
@@ -850,11 +890,30 @@ module Hokusai
     end
 
     class Response
-      attr_accessor :code, :status
+      attr_accessor :code, :status, :headers
       def initialize
         @code = nil
         @status = nil
+        @headers = {}
         @body = ResponseBody.new
+      end
+
+      def follow!(reciever = self, &block)
+        if code == 301 || code == 302 || code == 303
+          location = headers["Location"]
+
+          req = Hokusai::Request.init(self, location)
+          req.execute("/", {method: "GET"}) do |res|
+            @code = res.code
+            @status = res.status
+            @headers = res.headers
+            @body = res.body
+
+            res.follow!(reciever, &block)
+          end
+        else
+          block.call(self)
+        end
       end
 
       def body
@@ -1539,7 +1598,10 @@ module Hokusai
               portal = Node.new(ast)
               node = child_block_class.compile(target_ast.type, portal)
               node.add_props_from_block(target, context: ctx)
-              child_block = NodeMounter.new(node, child_block_class).mount(context: nil, providers: mount_providers.merge(ublock.providers))
+
+              providers = mount_providers.merge(ublock.providers)
+              child_block = NodeMounter.new(node, child_block_class, previous_providers: providers).mount(context: nil, providers: providers)
+              # child_block = NodeMounter.new(node, child_block_class).mount(context: nil, providers: mount_providers.merge(ublock.providers))
               child_block.node.add_styles(target.class)
               child_block.node.meta.publisher.add(target)
 
@@ -1607,10 +1669,10 @@ module Hokusai
         EOF
       end
 
-      def with_block(new_block, supercede_parent: false)
+      def with_block(new_block, supercede_parent: false, providers: nil)
         parent_block = supercede_parent ? block : parent
 
-        MountEntry.new(index, ast, new_block, parent_block, target, context: ctx, providers: mount_providers)
+        MountEntry.new(index, ast, new_block, parent_block, target, context: ctx, providers: providers || mount_providers)
       end
 
       def mount(context: nil, providers: {})
@@ -1803,7 +1865,7 @@ module Hokusai
                   break
                 end
               else
-                primary_stack.unshift sibling_entry.with_block(entry.block)
+                primary_stack.unshift sibling_entry.with_block(entry.block, providers: sibling_entry.mount_providers.merge(entry.mount_providers))
               end
             end
 
@@ -2564,6 +2626,16 @@ module Hokusai
     # Internal: Specified provisions for this block
     attr_reader :provides
 
+    def self.inherited(sub)
+      super
+      sub.instance_variable_set(:@template, @template)
+      sub.instance_variable_set(:@build_template, @build_template)
+      sub.instance_variable_set(:@uses, @uses&.dup)
+      sub.instance_variable_set(:@styles, @styles)
+      sub.instance_variable_set(:@provides, @provides&.dup)
+      sub.instance_variable_set(:@injectables, @injectables&.dup)
+    end
+
     # Public: Provide a value to be injected into any of this block's descendants
     # 
     # name - a name that descandants can use to inject this provision (Symbol)
@@ -3023,6 +3095,8 @@ module Hokusai
       node.meta.commands.clear!
     end
 
+    def before_render(canvas); end
+
     # Public: Render method.  Can be overriden but must yield the canvas parameter
     #                         in order to render this blocks template
     #
@@ -3032,6 +3106,8 @@ module Hokusai
     def render(canvas)
       yield(canvas)
     end
+
+    def before_layout(canvas) = nil
 
     # Public: Called when window is resized.  Override to change state in response to window resize
     # 
@@ -3217,6 +3293,101 @@ module Hokusai
 
     def cache
       [width, height].hash
+    end
+  end
+end
+
+module Hokusai
+  # Internal: Command to draw a line.
+  class Commands::Line < Commands::Base
+    attr_reader :x, :y, :ex, :ey, :color
+    attr_accessor :width
+
+    # Internal: Line constructor
+    # 
+    # x - x coordinate
+    # y - y coordinate
+    # ex - end x coordinate
+    # ey - end y coordinate
+    def initialize(x, y, ex, ey)
+      @x = x.to_f
+      @y = y.to_f
+      @ex = ex.to_f
+      @ey = ey.to_f
+      @color = Color.new(255, 0, 0, 255)
+      @width = 2.0
+    end
+
+    def hash
+      [self.class, x, y, ex, ey, width, color.hash].hash
+    end
+
+    # Public: sets the line color.
+    # 
+    # value - a Hokusai::Color or Array of Int
+    #
+    # Returns nothing
+    def color=(value)
+      case value
+      when Color
+        @color = value
+      when Array
+        @color = Color.new(value[0], value[1], value[2], value[3] || 255)
+      end
+
+      self
+    end
+  end
+end
+
+module Hokusai
+  # Internal: Command to draw a polyline.
+  class Commands::Polyline < Commands::Base
+    attr_reader :coords, :color
+    attr_accessor :width, :type
+
+    # Internal: Line constructor
+    # 
+    # coords - array of coordinates
+    def initialize(coords)
+      @coords = coords
+      @type = :linear # :bezier, :linear, :bspline, :catmullrom
+      @color = Color.new(255, 0, 0, 255)
+      @width = 2.0
+    end
+
+    def hash
+      [self.class, width, type, color.hash].hash
+    end
+
+    def valid?
+      n = coords.size
+      case type
+      when :linear then n >= 2
+      when :bezier then n >= 4 && ((n - 1) % 3).zero?
+      when :bspline, :catmullrom then n >= 4
+      else false
+      end
+    end
+
+    def validate
+      raise Hokusai::Error.new("Invalid #{type} polyline (#{coords.size} points)") unless valid?
+    end
+
+    # Public: sets the polyline color.
+    # 
+    # value - a Hokusai::Color or Array of Int
+    #
+    # Returns nothing
+    def color=(value)
+      case value
+      when Color
+        @color = value
+      when Array
+        @color = Color.new(value[0], value[1], value[2], value[3] || 255)
+      end
+
+      self
     end
   end
 end
@@ -3854,6 +4025,31 @@ module Hokusai
       queue << command
     end
 
+    # Public: Draw a line
+    # 
+    # start_x - starting x coordinate (Float)
+    # start_y - starting y coordinate (Float)
+    # stop_x - stopping x coordinate (Float)
+    # stop_y - stopping y coordinate (Float)
+    def line(sx, sy, ex, ey)
+      command = Commands::Line.new(sx, sy, ex, ey)
+      
+      yield command if block_given?
+
+      queue << command
+    end
+
+    # Public: Draw a polyline from an array of coordinates
+    # 
+    # coords - an array containing a list of coords (Array([Float, Float)]))
+    def polyline(coords)
+      command = Commands::Polyline.new(coords)
+
+      yield command if block_given?
+
+      queue << command
+    end
+
     # Public: Draws text.  Yields a [Commands::Text](/api/Hokusai/Commands/Text)
     #
     # content - the text content
@@ -3872,6 +4068,28 @@ module Hokusai
 
     def clear!
       queue.clear
+    end
+  end
+end
+module Hokusai
+  class Font
+    def self.from_ext(path, size, codepoints = nil)
+      new(path, size, codepoints: codepoints)
+    end
+
+    def self.from(path, size)
+      new(path, size)
+    end
+
+    def initialize(path, size, codepoints: nil)
+      @path = path
+      @size = size
+      @codepoints = codepoints
+    end
+
+    # Backend Font is an internal C implementation
+    def value
+      @font ||= Hokusai::Backend::Font.from_ext(@path, @size, @codepoints)
     end
   end
 end
@@ -4017,8 +4235,8 @@ module Hokusai
     #
     # name - font name
     # font - a Hokusai::Backend::Font
-    def register(name, font)
-      raise Hokusai::Error.new("Font #{name} already registered") if fonts[name]
+    def register(name, font, override: false)
+      raise Hokusai::Error.new("Font #{name} already registered") if fonts[name] && !override
 
       fonts[name] = font
     end
@@ -4048,6 +4266,8 @@ module Hokusai
     # 
     # Returns Hokusai::Backend::Font or nil
     def get(name)
+      return fonts[name].value if fonts[name].is_a?(Hokusai::Font)
+
       fonts[name]
     end
 
@@ -4055,7 +4275,7 @@ module Hokusai
     #
     # Returns a Hokusai::Backend::Font or nil
     def active
-      fonts[active_font]
+      get(active_font)
     end
   end
 end
@@ -4909,6 +5129,7 @@ module Hokusai
           end
 
           canvas.reset(entry.x, entry.y, entry.w, entry.h)
+          group.block.before_render(canvas)
 
           before_render&.call([group.block, group.parent], canvas, input)
 
@@ -5006,15 +5227,78 @@ module Hokusai
       return nil if value.nil?
       str = value.to_s
       if str.end_with?("%")
-        (str[0...-1].to_f / 100.0) * total
+        (str[0...-1].to_f / 100.0 * total).round.to_f
       else
         str.to_f
       end
     end
 
     def measure(children, canvas, wrap: false)
-      x = canvas.x || 0.0
-      y = canvas.y || 0.0
+      return measure_wrap(children, canvas) if wrap
+
+      x0 = canvas.x || 0.0
+      y0 = canvas.y || 0.0
+      vertical = canvas.vertical
+      main  = vertical ? canvas.height : canvas.width
+      cross = vertical ? canvas.width : canvas.height
+      gap   = canvas.gap || 0.0
+
+      specs = children.map do |block|
+        block.before_layout(canvas)
+        meta = block.node.meta
+        z = meta.get_prop?(:z)&.to_i || 0
+        w = resolve_percent(meta.get_prop?(:width), canvas.width)
+        h = resolve_percent(meta.get_prop?(:height), canvas.height)
+        vertical ? [block, z > 0, h, w] : [block, z > 0, w, h]
+      end
+
+      flow  = specs.reject { |s| s[1] }
+      flex  = flow.count { |s| s[2].nil? }
+      fixed = flow.inject(0.0) { |acc, s| acc + (s[2] || 0.0) }
+      free  = main - fixed - gap * [flow.size - 1, 0].max
+
+      flex_size = 0.0
+      remainder = 0.0
+      last_flex = nil
+
+      if flex > 0
+        flex_size = (free / flex).floor.to_f
+        remainder = free - flex_size * flex
+        last_flex = flow.reverse.find { |s| s[2].nil? }&.first
+        free = 0.0
+      end
+
+      pos, between = case canvas.justify
+        when :center  then [free / 2, 0.0]
+        when :end     then [free, 0.0]
+        when :between then [0.0, flow.size > 1 ? free / (flow.size - 1) : 0.0]
+        else [0.0, 0.0]
+      end
+
+      specs.map do |block, out_of_flow, m, c|
+        m ||= flex_size + (block.equal?(last_flex) ? remainder : 0.0)
+        c ||= cross
+
+        cpos = case canvas.align
+          when :center then (cross - c) / 2
+          when :end    then cross - c
+          else 0.0
+        end
+
+        mp = pos.round.to_f
+        cp = cpos.round.to_f
+
+        entry = vertical ? PainterEntry.new(block, x0 + cp, y0 + mp, c, m)
+                        : PainterEntry.new(block, x0 + mp, y0 + cp, m, c)
+
+        pos += m + gap + between unless out_of_flow
+        entry.freeze
+      end
+    end
+
+    def measure_wrap(children, canvas)
+      x0 = canvas.x || 0.0
+      y0 = canvas.y || 0.0
       width = canvas.width
       height = canvas.height
       vertical = canvas.vertical
@@ -5025,61 +5309,63 @@ module Hokusai
       wsum = 0.0
       hsum = 0.0
 
-      children.each do |block|
-        z = block.node.meta.get_prop?(:z)&.to_i || 0
-        h = block.node.meta.get_prop?(:height)&.to_f
-        w = block.node.meta.get_prop?(:width)&.to_f
+      sizes = children.map do |block|
+        block.before_layout(canvas)
+        meta = block.node.meta
+        z = meta.get_prop?(:z)&.to_i || 0
+        w = resolve_percent(meta.get_prop?(:width), width)
+        h = resolve_percent(meta.get_prop?(:height), height)
 
-        next if z > 0
+        unless z > 0
+          if w
+            wsum += w
+            wcount += 1
+          end
 
-        w = resolve_percent(w, width)
-        h = resolve_percent(h, height)
+          if h
+            hsum += h
+            hcount += 1
+          end
 
-        if w
-          wsum += w
-          wcount = wcount.succ
+          count += 1
         end
 
-        if h
-          hsum += h
-          hcount = hcount.succ
-        end
-
-        count = count.succ
+        [w, h]
       end
 
       neww = width
       newh = height
 
       if vertical
-        c = (count - hcount)
-        newh = (newh - hsum)  / (c.zero? ? 1 : c)
+        c = count - hcount
+        newh = (height - hsum) / (c.zero? ? 1 : c)
       else
-        c = (count - wcount)
-        neww = (neww - wsum) / (c.zero? ? 1 : c)
+        c = count - wcount
+        neww = (width - wsum) / (c.zero? ? 1 : c)
       end
 
-      entries = []
+      x = x0
+      y = y0
 
-      children.each do |block|
-        w = block.node.meta.get_prop?(:width)&.to_f || neww
-        h = block.node.meta.get_prop?(:height)&.to_f || newh
+      children.each_with_index.map do |block, i|
+        w = sizes[i][0] || neww
+        h = sizes[i][1] || newh
 
-        if wrap && x >= width
+        if !vertical && x > x0 && x + w > x0 + width
           y += h
-          x = canvas.x
+          x = x0
         end
 
-        entries << PainterEntry.new(block, x, y, w, h).freeze
+        entry = PainterEntry.new(block, x, y, w, h).freeze
 
         if vertical
           y += h
         else
           x += w
         end
-      end
 
-      entries
+        entry
+      end
     end
 
     def capture_events(block, canvas, z: 0, hovered: false)
@@ -6737,6 +7023,17 @@ module Hokusai
       obj.run
     end
 
+    # Internal: Hook for Hokusai::Deps::Loader to register assets
+    # 
+    ## block - a callback to register assets
+    def self.on_dependency_assets(&block)
+      @on_dependency_assets = block
+    end
+
+    def self.load_dependency_assets
+      @on_dependency_assets.call
+    end
+
     attr_reader :app, :config
 
     # Internal: constructor for Backend
@@ -7178,6 +7475,15 @@ module Hokusai
       computed :outline, default: Hokusai::Outline.default, convert: Hokusai::Outline
       computed :outline_color, default: nil, convert: Hokusai::Color
       computed :reverse, default: false
+      computed :justify, default: nil, convert: proc(&:to_sym)
+      computed :align, default: nil, convert: proc(&:to_sym)
+      computed :gap, default: nil, convert: proc(&:to_f)
+
+      def before_render(canvas)
+        canvas.justify = justify if justify
+        canvas.align = align if align
+        canvas.gap = gap if gap
+      end
 
       def render(canvas)
         canvas.vertical = true
@@ -7217,6 +7523,15 @@ class Hokusai::Blocks::Hblock < Hokusai::Block
   computed :outline, default: Hokusai::Outline.default, convert: Hokusai::Outline
   computed :outline_color, default: nil, convert: Hokusai::Color
   computed :reverse, default: false
+  computed :justify, default: nil, convert: proc(&:to_sym)
+  computed :align, default: nil, convert: proc(&:to_sym)
+  computed :gap, default: nil, convert: proc(&:to_f)
+
+  def before_render(canvas)
+    canvas.justify = justify if justify
+    canvas.align = align if align
+    canvas.gap = gap if gap
+  end
 
   def render(canvas)
     canvas.vertical = false
@@ -7829,6 +8144,15 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
 
   computed :reverse, default: false
   computed :vertical, default: true
+  computed :justify, default: nil, convert: proc(&:to_sym)
+  computed :align, default: nil, convert: proc(&:to_sym)
+  computed :gap, default: nil, convert: proc(&:to_f)
+
+  def before_render(canvas)
+    canvas.justify = justify if justify
+    canvas.align = align if align
+    canvas.gap = gap if gap
+  end
 
   def before_updated
     width, height = compute_size
@@ -7854,13 +8178,10 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
         w += block.node.meta.get_prop?(:width)&.to_f || 0.0
       end
     else
+      w += children.sum { |block| block.node.meta.get_prop?(:width)&.to_f || 0.0 }
       h = children.map {|block| block.node.meta.get_prop?(:height)&.to_f || 0.0 }.max
     end
-
-    if @last && h < @last.height
-      h = @last.height
-    end
-
+    
     node.meta.set_prop(:height, h)
 
     [w, h]
@@ -7869,8 +8190,8 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
   def render(canvas)
     canvas.vertical = vertical
     canvas.reverse = (reverse == true || reverse == "true")
-    @last = canvas
-
+    
+    
     yield canvas
   end
 end
@@ -7880,6 +8201,10 @@ class Hokusai::Blocks::Panel < Hokusai::Block
     [template]
       hblock {
         :background="background"
+        :rounding="rounding"
+        :outline="outline"
+        :outline_color="outline_color"
+        :padding="padding"
         @wheel="wheel_handle"
         @click="drag_start"
         @mousemove="drag_update"
@@ -7898,6 +8223,7 @@ class Hokusai::Blocks::Panel < Hokusai::Block
             :background="scroll_background"
             :control_color="scroll_color"
             :control_height="scroll_control_height"
+            :control_padding="scroll_control_padding"
           }
   EOF
 
@@ -7915,7 +8241,13 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   computed :scroll_background, default: nil, convert: Hokusai::Color
   computed :scroll_color, default: nil, convert: Hokusai::Color
   computed :scroll_page_buffer, default: 2.0, convert: proc(&:to_f)
+  computed :scroll_control_padding, default: 2.0, convert: proc(&:to_f)
+
   computed :background, default: nil, convert: Hokusai::Color
+  computed :rounding, default: 0.0, convert: proc(&:to_f)
+  computed :outline, default: 0.0, convert: Hokusai::Outline
+  computed :outline_color, default: [0,0,0,0], convert: Hokusai::Color
+  computed :padding, default: [0.0, 0.0, 0.0, 0.0], convert: Hokusai::Padding
   computed :autoclip, default: true
   computed :autoscroll, default: true
 
@@ -7925,8 +8257,9 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   provide :panel_top, :panel_top
   provide :panel_control, :panel_control
   provide :panel_autoclip, :autoclip
+  provide :panel_bounds, :panel_bounds
 
-  attr_accessor :top, :panel_height, :scroll_y, :scroll_percent,
+  attr_accessor :top, :panel_height, :scroll_y, :scroll_percent, :panel_bounds,
                 :scroll_goto_y, :clipped_offset, :clipped_content_height, :display_offset
 
   def initialize(**args)
@@ -7944,6 +8277,26 @@ class Hokusai::Blocks::Panel < Hokusai::Block
 
   def panel_control
     self
+  end
+
+  def scroll_into_view(item_top, item_bottom)
+    span = panel_content_height - panel_height
+    return if span <= 0
+
+    # item position within the content, independent of the current scroll
+    top = item_top - panel_top + display_offset
+    bottom = item_bottom - panel_top + display_offset
+    current = offset
+
+    target =
+      if top < current then top
+      elsif bottom > current + panel_height then bottom - panel_height
+      else return
+      end
+
+    self.scroll_percent = (target / span).clamp(0.0, 1.0)
+    self.scroll_y = panel_top + scroll_percent * (panel_height - scroll_control_height)
+    self.scroll_goto_y = scroll_y 
   end
   
   def on_keypress(event)
@@ -8081,8 +8434,10 @@ class Hokusai::Blocks::Panel < Hokusai::Block
       self.clipped_content_height = panel_height
     else
     # if panel_height != clipped_content_height || clipped_content_height.zero? || (height > clipped_content_height || height > 0)
-      self.clipped_content_height = height
+      self.clipped_content_height = height + padding.height
     end
+
+    emit("height_updated", clipped_content_height)
   end
 
   def offset
@@ -8126,6 +8481,7 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   def render(canvas)
     self.top ||= canvas.y
     self.panel_height = canvas.height
+    self.panel_bounds = [canvas.y, canvas.y + canvas.height]
 
     target = offset
     self.display_offset += (target - display_offset) * 0.5
@@ -8183,7 +8539,6 @@ module Hokusai
         @last_width = 0.0
 
         if selection
-          p ["resize"]
           selection.cursor = nil
         end
       end
@@ -8967,6 +9322,7 @@ module Hokusai::Blocks
             :color="cursor_color"
             :x="cursor_x"
             :y="cursor_y"
+            :cursor_width="cursor_width"
             :cursor_height="cursor_height"
             :show="cursor_show"
           }
@@ -8978,6 +9334,7 @@ module Hokusai::Blocks
     )
 
     computed :cursor_color, default: [255,22,22], convert: Hokusai::Color
+    computed :cursor_width, default: 2.0, convert: proc(&:to_f)
     computed :vertical, default: true
     computed :focus_mode, default: true
     computed :selection_override, default: nil
@@ -9101,7 +9458,6 @@ module Hokusai::Blocks
 
     def on_click(event)
       if event.right.clicked
-        p selection.inspect
         return
       end
 
@@ -9175,26 +9531,37 @@ class Hokusai::Blocks::Input < Hokusai::Block
   template <<~EOF
   [template]
     vblock {
-      @click="focus"
       :background="background"
       :padding="padding"
+      :outline="outline"
+      :outline_color="outline_color"
+      :rounding="rounding"
     }
-      text {
-        :color="color"
-        :content="model"
-        :size="size"
-        :selection_color="selection_color"
-        :selection_color_to="selection_color_to"
-        :animate_selection="animate_selection"
-        :copy_text="copy"
-        :min_height="min_height"
-        :max_height="max_height"
-        @copy="on_copy"
-        @selected="handle_selection"
-        @keypress="handle_keypress"
-        @keydown="handle_keydown"
-        @height_updated="update_content_height"
-      }
+      [if="show_placeholder"]
+        text {
+          :color="placeholder_color"
+          :content="placeholder"
+          :size="placeholder_size"
+          :min_height="min_height"
+          :max_height="max_height"
+        }
+      [else]
+        text {
+          :color="color"
+          :content="model"
+          :size="size"
+          :selection_color="selection_color"
+          :selection_color_to="selection_color_to"
+          :animate_selection="animate_selection"
+          :copy_text="copy"
+          :min_height="min_height"
+          :max_height="max_height"
+          @copy="on_copy"
+          @selected="handle_selection"
+          @keypress="handle_keypress"
+          @keydown="handle_keydown"
+          @height_updated="update_content_height"
+        }
   EOF
 
   uses(
@@ -9208,8 +9575,15 @@ class Hokusai::Blocks::Input < Hokusai::Block
   )
 
   computed! :model
+  
+  computed :placeholder, default: nil
+  computed :placeholder_color, default: [144,144,144], convert: Hokusai::Color
+  computed :placeholder_size, default: 22, convert: proc(&:to_i)
 
   computed :background, default: nil, convert: Hokusai::Color
+  computed :outline, default: 0.0, convert: Hokusai::Outline
+  computed :outline_color, default: [2,2,2], convert: Hokusai::Color
+  computed :rounding, default: 0.0, convert: proc(&:to_f)
   computed :color, default: [33,33,33], convert: Hokusai::Color
   computed :selection_color, default: [233,233,233], convert: Hokusai::Color
   computed :selection_color_to, default: [0, 33, 233], convert: Hokusai::Color
@@ -9228,6 +9602,9 @@ class Hokusai::Blocks::Input < Hokusai::Block
   attr_accessor :content, :buffer, :positions, :content_height, :shift, :copy
   
   def before_updated
+    if node.meta.focused && !show_placeholder
+      children.first.children.first.node.meta.focus
+    end
     # if model == "" && node.meta.focused
     #   selection.clear
     #   selection.pos.cursor_index = 0
@@ -9235,8 +9612,12 @@ class Hokusai::Blocks::Input < Hokusai::Block
     # end
   end
 
+  def show_placeholder
+    placeholder && model.empty? && !node.meta.focused
+  end
+
   def focus(event)
-    # node.meta.focus
+
   end
 
   def initialize(**args)
@@ -9300,7 +9681,7 @@ class Hokusai::Blocks::Input < Hokusai::Block
     end
     
     if selection.pos.positions
-      range = selection.pos.positions(false)
+      range = selection.pos.positions
     else
       range = nil
     end
@@ -11458,6 +11839,1491 @@ class Hokusai::Blocks::Dropdown < Hokusai::Block
 end
 
 module Hokusai
+  module Deps; end
+end
+
+module Hokusai
+  module Deps
+    module Sources
+      class Source
+        def matches?(source)
+          hash == source.hash
+        end
+
+        def name
+          key
+        end
+
+        def dir_name
+          key.gsub(/[^A-Za-z0-9._-]/, "_")
+        end
+      end
+
+      class Remote < Source
+        attr_reader :url, :sha
+      
+        def initialize(url, sha: nil)
+          @url = url
+          @sha = sha
+        end
+
+        def fetch(receiver = self, &block)
+          req = Hokusai::Request.init(receiver, url)
+          req.execute("/", {method: "GET"}, &block)
+        end
+
+        def key
+          [url].join("")
+        end
+      end
+
+      class GitHub < Source
+        attr_reader :slug, :sha, :tag, :branch
+
+        def initialize(slug, sha: nil, tag: nil, branch: "main")
+          @slug = slug
+          @sha = sha
+          @tag = tag
+          @branch = "main"
+        end
+
+        def fetch(receiver = self, &block)
+          req = Hokusai::Request.init(receiver, "https://github.com")
+          req.execute("/#{slug}/tarball/#{@branch}", {method: "GET"}, &block)
+        end
+
+        def key
+          [slug, sha, tag, branch].join("-")
+        end
+      end
+    end
+  end
+end
+
+module Hokusai
+  module Deps
+    class Registry
+      attr_reader :manifests, :inverted
+
+      def initialize(manifests = [])
+        @manifests = manifests
+        @inverted = false
+      end
+
+      def <<(manifest)
+        manifests << manifest if self[manifest.key].nil?
+      end
+
+      def invert
+        @inverted = true
+        
+        self
+      end
+
+      def dag
+        graph = Barista::Graph.new
+        
+        manifests.dup.each do |manifest|
+          graph.add(manifest.key)
+
+          manifest.dependencies.each do |dependency|
+            if inverted
+              graph.add_edge(manifest.key, dependency.key)
+            else
+              graph.add_edge(dependency.key, manifest.key)
+            end
+          end
+        end
+
+        graph
+      end
+
+      def [](name)
+        to_groups[name]
+      end
+
+      def reset
+        @manifests = []
+        @inverted = false
+
+        self
+      end
+
+      # given `barista cli raylib:ok=true`
+      def filter(names, lock = {})
+        lookup = to_groups
+        results = []
+
+        reduced = names.reduce do |first, second|
+          if dag.upstreams(first).include?(second)
+            first
+          else dag.upstreams(second).include?(first)
+            second
+          end
+        end
+
+        results << lookup[reduced]
+
+        stack = names.clone
+
+        while name = stack.shift
+          manifest = lookup[name]
+          active = false
+          intern = []
+
+          manifest.dependencies.each do |dep|
+            missing = dep.missing(lock.dig(manifest.key, dep.key) || {})
+            isactive = dep.active(lock.dig(manifest.key, dep.key) || {})
+
+            if missing || isactive && !lock.dig(manifest.key, dep.key).nil?
+              active = true
+            end
+
+            if isactive
+              intern << lookup[dep.key]
+            end
+
+            stack.unshift dep.key
+          end
+
+          if active
+            results << manifest
+          end
+
+          results.concat(intern)
+        end
+
+        results.map(&:name).uniq
+      end
+
+      def upstreams(manifest)
+        lookup = to_groups
+        filtered = dag.filter([manifest])
+        (filtered - [manifest]).sort.map do |name|
+          lookup[name]
+        end
+      end
+
+      def dependents(manifest)
+        lookup = to_groups
+        manifests.reduce([]) do |memo, imanifest|
+          if imanifest.dependencies.map(&:hash).include?(manifest.key)
+            memo << lookup[imanifest.key]
+          end
+
+          memo
+        end
+      end
+
+      def to_groups
+        manifests.reduce({}) do |memo, manifest|
+          memo[manifest.key] = manifest
+          memo
+        end
+      end
+    end
+  end
+end
+module Hokusai
+  module Deps
+    class OrchestrationInfo
+      attr_reader :unblocked, :blocked, :building, :built, :active_sequences
+
+      def initialize(unblocked: [], blocked: [], building: [], built: [], active_sequences: [])
+        @unblocked = unblocked
+        @blocked = blocked
+        @building = building
+        @built = built
+        @active_sequences = active_sequences
+      end
+      
+      def to_s
+        [
+          "Unblocked #{format(unblocked)}",
+          "Blocked  #{format(blocked)}",
+          "Building #{format(building)}",
+          "Built #{format(built)}",
+          "Active Sequences #{format(format_tuples(active_sequences))}"
+        ].join("\n")
+      end
+
+      private def format(arr)
+        arr.empty? ? "None" : arr.join(", ")
+      end
+
+      private def format_tuples(arr)
+        return [] if arr.nil? || arr.empty?
+
+        arr.map do |k, v|
+          "{ #{k}, #{v} }"
+        end
+      end
+    end
+
+    class Orchestrator
+      attr_reader :registry, :workers, :filter, :locked
+      attr_reader  :building, :built
+      attr_accessor :unblocker_fiber
+
+      attr_accessor :on_run_start_cb, :on_run_finished_cb, :on_task_start_cb, 
+                    :on_task_succeed_cb, :on_task_failed_cb, :on_task_finished_cb, :on_unblocked_cb
+
+      def initialize(registry, workers: 1, filter: [], locked: {})
+        @registry = registry.invert
+        @workers = workers
+        @filter = filter.empty? ? [] : filter
+        @locked = locked
+
+        @building = []
+        @built = []
+
+        @unblocker_fiber = nil
+      end
+
+      def build_list
+         !filter.empty? ? registry.filter(filter, locked) : registry.dag.nodes
+      end
+
+      [:on_run_start, :on_run_finished, :on_task_start, :on_task_succeed, :on_task_failed, :on_task_finished, :on_unblocked].each do |sym|
+        define_method("#{sym}") do |&block|
+          self.send "#{sym}_cb=", block
+
+          self
+        end
+      end
+
+      def execute
+        @ex = nil
+        # manager = nil
+        @resume = false
+      
+        self.unblocker_fiber = Fiber.new do |initial|
+          built_task = initial
+          loop do
+            Hokusai.worker.run(2)
+
+            break if built_task.nil?            
+
+            if built_task.is_a?(StandardError)
+              @ex = built_task
+              break
+            end
+
+            # obj = registry[built_task]
+
+            built << built_task
+            building.delete(built_task)
+
+            built_task = Fiber.yield
+          end
+        
+          raise "Build raised excpetion: #{@ex}" unless @ex.nil?
+        end
+
+        on_run_start_cb&.call
+
+        while build_list.size != built.size
+          build_next
+          Fiber.yield
+        end
+
+        on_run_finished_cb&.call
+      end
+
+      def build_next
+        tasks = unblocked_queue.reduce([]) do |accepted, name|
+          break(accepted) if at_capacity?
+    
+          task = registry[name]
+
+          accepted << name
+          building << name
+
+          accepted
+        end
+
+        orchestration_info = OrchestrationInfo.new(
+          unblocked: tasks.clone,
+          blocked: build_list.dup - (building.dup + built.dup),
+          building: building.clone,
+          built: built.clone
+        )
+
+        on_unblocked_cb&.call(orchestration_info)
+
+        fibers = []
+        tasks.each do |task|
+          fibers << Fiber.new do 
+            work(task)
+          end
+        end
+
+        while fiber = fibers.shift
+          if fiber.alive?
+            fiber.resume 
+            fibers << fiber
+          end
+        end
+      end
+
+      def work(task)
+        manifest = registry[task]
+        on_task_start_cb&.call(task)
+
+        begin
+          manifest.execute
+
+          loop do
+            Hokusai.worker.run(2)
+
+            break if manifest.ready?
+
+            Fiber.yield
+          end
+
+          on_task_succeed_cb&.call(task)
+          res = unblocker_fiber.resume(task)
+        rescue StandardError => ex
+          on_task_failed_cb&.call(task, ex.to_s)
+          res = unblocker_fiber.resume(ex)
+        ensure
+          on_task_finished_cb&.call(task)
+        end
+      end
+
+      def unblocked_queue
+        graph = registry.dag
+        list = build_list
+
+        list.select do |name|
+          incoming = graph.vertices[name].incoming_names & list
+          (incoming - built).empty? && !built.include?(name) && !building.include?(name)
+        end
+      end
+
+      def at_capacity?
+        building.size >= workers
+      end
+
+      def exit_on_failure?
+        true
+      end
+    end
+  end
+end
+module Hokusai
+  module Deps
+    class Microtar; end
+    # Public: Implements the POSIX tar header as a Ruby class. The structure of
+    # the POSIX tar header is:
+    #
+    # ```c
+    # struct tarfile_entry_posix
+    # {                      //                               pack   unpack
+    #    char name[100];     // ASCII (+ Z unless filled)     a100   Z100
+    #    char mode[8];       // 0 padded, octal, null         a8     A8
+    #    char uid[8];        // 0 padded, octal, null         a8     A8
+    #    char gid[8];        // 0 padded, octal, null         a8     A8
+    #    char size[12];      // 0 padded, octal, null         a12    A12
+    #    char mtime[12];     // 0 padded, octal, null         a12    A12
+    #    char checksum[8];   // 0 padded, octal, null, space  a8     A8
+    #    char typeflag[1];   // see below                     a      a
+    #    char linkname[100]; // ASCII + (Z unless filled)     a100   Z100
+    #    char magic[6];      // "ustar\0"                     a6     A6
+    #    char version[2];    // "00"                          a2     A2
+    #    char uname[32];     // ASCIIZ                        a32    Z32
+    #    char gname[32];     // ASCIIZ                        a32    Z32
+    #    char devmajor[8];   // 0 padded, octal, null         a8     A8
+    #    char devminor[8];   // 0 padded, octal, null         a8     A8
+    #    char prefix[155];   // ASCII (+ Z unless filled)     a155   Z155
+    # };
+    # ```
+    #
+    # The #typeflag is one of several known values. POSIX indicates that "A POSIX-compliant
+    # implementation must treat any unrecognized `typeflag` value as a regular file."
+    class Microtar::PosixHeader
+      BLOCK_SIZE = 512
+      MAGIC_BYTES = "ustar"
+
+      GNU_EXT_LONG_LINK = "././@LongLink"
+
+      # Fields that must be set in a POSIX tar(1) header.
+      REQUIRED_FIELDS = [:name, :size, :prefix, :mode].freeze
+      # Fields that may be set in a POSIX tar(1) header.
+      OPTIONAL_FIELDS = [
+        :uid, :gid, :mtime, :checksum, :typeflag, :linkname, :magic, :version, :uname,
+        :gname, :devmajor, :devminor
+      ].freeze
+
+      # All fields available in a POSIX tar(1) header.
+      FIELDS = (REQUIRED_FIELDS + OPTIONAL_FIELDS).freeze
+
+      FIELDS.each do |f|
+        attr_reader f.to_sym
+      end
+
+      ##
+      def name=(value)
+        valid_name!(value)
+        @name = value
+      end
+
+      attr_writer :size
+
+      # The pack format passed to Array#pack for encoding a header.
+      HEADER_PACK_FORMAT = "a100a8a8a8a12a12a7aaa100a6a2a32a32a8a8a155"
+      # The unpack format passed to String#unpack for decoding a header.
+      HEADER_UNPACK_FORMAT = "Z100A8A8A8a12A12A8aZ100A6A2Z32Z32A8A8Z155"
+
+      class << self
+        # Creates a new PosixHeader from a data stream.
+        def from_stream(stream) = from_data(stream.read(BLOCK_SIZE))
+
+        # Creates a new PosixHeader from a BLOCK_SIZE-byte data buffer.
+        def from_data(data)
+          fields = data.unpack(HEADER_UNPACK_FORMAT)
+          name = fields.shift
+          mode = fields.shift.oct
+          uid = fields.shift.oct
+          gid = fields.shift.oct
+          size = parse_numeric_field(fields.shift)
+          mtime = fields.shift.oct
+          checksum = fields.shift.oct
+          typeflag = fields.shift
+          linkname = fields.shift
+          magic = fields.shift
+          version = fields.shift.oct
+          uname = fields.shift
+          gname = fields.shift
+          devmajor = fields.shift.oct
+          devminor = fields.shift.oct
+          prefix = fields.shift
+
+          empty = !data.each_byte.any?(&:nonzero?)
+
+          new(
+            name: name,
+            mode: mode,
+            uid: uid,
+            gid: gid,
+            size: size,
+            mtime: mtime,
+            checksum: checksum,
+            typeflag: typeflag,
+            magic: magic,
+            version: version,
+            uname: uname,
+            gname: gname,
+            devmajor: devmajor,
+            devminor: devminor,
+            prefix: prefix,
+            empty: empty,
+            linkname: linkname
+          )
+        end
+
+        private
+
+        def parse_numeric_field(string)
+          return string.oct if /\A[0-7 \0]*\z/.match?(string) # \0 appears as a padding
+          return parse_base256(string) if string.bytes.first == 0x80 || string.bytes.first == 0xff
+          raise ArgumentError, "#{string.inspect} is not a valid numeric field"
+        end
+
+        def parse_base256(string)
+          # https://www.gnu.org/software/tar/manual/html_node/Extensions.html
+          bytes = string.bytes
+          case bytes.first
+          when 0x80 # Positive number: *non-leading* bytes, number in big-endian order
+            bytes[1..].inject(0) { |r, byte| (r << 8) | byte }
+          when 0xff # Negative number: *all* bytes, two's complement in big-endian order
+            result = bytes.inject(0) { |r, byte| (r << 8) | byte }
+            bit_length = bytes.size * 8
+            result - (1 << bit_length)
+          else
+            raise ArgumentError, "Invalid binary field format"
+          end
+        end
+      end
+
+      # Creates a new PosixHeader from a Hash. A PosixHeader cannot be created unless `name`,
+      # `size`, `prefix`, and `mode` are provided.
+      def initialize(v)
+        REQUIRED_FIELDS.each do |f|
+          raise ArgumentError, "Field #{f} is required." unless v.key?(f)
+        end
+
+        v[:mtime] = v[:mtime].to_i
+        v[:checksum] ||= ""
+        v[:typeflag] ||= "0"
+        v[:magic] ||= MAGIC_BYTES
+        v[:version] ||= "00"
+
+        FIELDS.each do |f|
+          instance_variable_set(:"@#{f}", v[f])
+        end
+
+        @empty = v[:empty]
+
+        valid_name!(v[:name]) unless v[:empty]
+      end
+
+      # Indicates if the header was an empty header.
+      def empty? = @empty
+
+      # Indicates if the header has a valid magic value.
+      def valid? = empty? || @magic == MAGIC_BYTES
+
+      # Returns `true` if the header is a long name special header which indicates
+      # that the next block of data is the filename.
+      def long_name? = typeflag == "L" && name == GNU_EXT_LONG_LINK
+
+      # Returns `true` if the header is a PAX extended header which contains
+      # metadata for the next file entry.
+      def pax_header? = typeflag == "x"
+
+      # Returns `true` if the header is a PAX global extended header. Minitar reads and
+      # discards these; the attributes are not applied to following entries.
+      def global_pax_header? = typeflag == "g"
+
+      # Sets the `name` to the `value` provided and clears `prefix`.
+      #
+      # Used by Minitar::Reader#each_entry to set the long name when processing GNU long
+      # filename extensions.
+      #
+      # The `value` must be the complete name, including leading directory components.
+      def long_name=(value)
+        valid_name!(value)
+
+        @prefix = ""
+        @name = value
+      end
+
+      # A string representation of the header.
+      def to_s
+        update_checksum
+        header(@checksum)
+      end
+      alias_method :to_str, :to_s
+
+      # TODO: In Minitar 2, PosixHeader#to_str will be removed.
+
+      # Update the checksum field.
+      def update_checksum
+        hh = header(" " * 8)
+        @checksum = oct(calculate_checksum(hh), 6)
+      end
+      ##
+      # :attr_accessor: name
+      # The name of the file. Required.
+      #
+      # By default, limited to 100 bytes, but may be up to BLOCK_SIZE bytes if using the
+      # GNU long name tar extension.
+
+      ##
+      # :attr_accessor: size
+      # The size of the file. Required.
+
+      ##
+      # :attr_reader: prefix
+      # The prefix of the file; the path before #name. Limited to 155 bytes.
+      # Required.
+
+      ##
+      # :attr_reader: mode
+      # The Unix file mode of the file. Stored as an octal integer. Required.
+
+      ##
+      # :attr_reader: uid
+      # The Unix owner user ID of the file. Stored as an octal integer.
+
+      ##
+      # :attr_reader: uname
+      # The user name of the Unix owner of the file.
+
+      ##
+      # :attr_reader: gid
+      # The Unix owner group ID of the file. Stored as an octal integer.
+
+      ##
+      # :attr_reader: gname
+      # The group name of the Unix owner of the file.
+
+      ##
+      # :attr_reader: mtime
+      # The modification time of the file in epoch seconds. Stored as an
+      # octal integer.
+
+      ##
+      # :attr_reader: checksum
+      # The checksum of the file. Stored as an octal integer. Calculated
+      # before encoding the header as a string.
+
+      ##
+      # :attr_reader: typeflag
+      # The type of record in the file.
+      #
+      # - `0`: Regular file. NULL should be treated as a synonym, for compatibility purposes.
+      # - `1`: Hard link.
+      # - `2`: Symbolic link.
+      # - `3`: Character device node.
+      # - `4`: Block device node.
+      # - `5`: Directory.
+      # - `6`: FIFO node.
+      # - `7`: Reserved.
+      # - `L`: GNU extension for long filenames when #name is `././@LongLink`.
+
+      ##
+      # :attr_reader: linkname
+      # The target of the symbolic link.
+
+      ##
+      # :attr_reader: magic
+      # Always "ustar\0".
+
+      ##
+      # :attr_reader: version
+      # Always "00"
+
+      ##
+      # :attr_reader: devmajor
+      # The major device ID. Not currently used.
+
+      ##
+      # :attr_reader: devminor
+      # The minor device ID. Not currently used.
+
+      private
+
+      def valid_name!(value)
+        return if value.is_a?(String) && !value.empty?
+        raise ArgumentError, "Field name must be a non-empty string"
+      end
+
+      def oct(num, len)
+        if num.nil?
+          "\0" * (len + 1)
+        else
+          "%0#{len}o" % num
+        end
+      end
+
+      def calculate_checksum(hdr)
+        hdr.unpack("C*").inject(:+)
+      end
+
+      def header(chksum)
+        arr = [name, oct(mode, 7), oct(uid, 7), oct(gid, 7), oct(size, 11),
+          oct(mtime, 11), chksum, " ", typeflag, linkname, magic, version,
+          uname, gname, oct(devmajor, 7), oct(devminor, 7), prefix]
+        str = arr.pack(HEADER_PACK_FORMAT)
+        str + "\0" * ((BLOCK_SIZE - str.bytesize) % BLOCK_SIZE)
+      end
+    end
+  end
+end
+module Hokusai
+  module Deps
+    # Implements the PAX Extended Header as a Ruby class. The header consists of following
+    # format:
+    #
+    # ```
+    # <decimal-length><space><ascii-keyword>=<value><newline>
+    # ```
+    #
+    # Where:
+    #
+    # - `decimal-length`: the total number of bytes for the PaxHeader record using ASCII
+    #   decimal values; this includes the terminal newline (0x10).
+    # - `space` is a single literal ASCII space (0x20).
+    # - `ascii-keyword` is a PAX Extended Header keyword, which may be any ASCII character
+    #   except newline (0x10) or equal sign (0x3D).
+    # - `=` is the literal ASCII equal sign (0x3D).
+    # - `value` is any series of bytes except newline (0x10).
+    # - `newline` is the literal ASCII newline (0x10).
+    #
+    # There are several keywords defined in the POSIX standard; some of them are supported in
+    # this class, but may not be supported by Minitar as a whole.
+    #
+    # Primary support for PAX extended headers is for extracting size information for large
+    # file support. Other features may be added in the future.
+    class Microtar::PaxHeader
+      BLOCK_SIZE = 512
+
+      attr_reader :attributes
+
+      class << self
+        # Creates a new PaxHeader from a data `stream` and `posix_header`. Reads the PAX
+        # content based on the size specified in the POSIX header.
+        def from_stream(stream, posix_header)
+          unless posix_header.pax_header? || posix_header.global_pax_header?
+            raise ArgumentError, "Header must be a PAX header"
+          end
+
+          pax_block = (posix_header.size / BLOCK_SIZE.to_f).ceil * BLOCK_SIZE
+          pax_content = stream.read(pax_block)
+
+          raise Minitar::InvalidTarStream if pax_content.nil? || pax_content.bytesize < posix_header.size
+
+          actual_content = pax_content[0, posix_header.size]
+
+          from_data(actual_content)
+        end
+
+        # Creates a new PaxHeader from PAX content data.
+        def from_data(content) = new(parse_content(content))
+
+        private
+
+        def parse_content(content)
+          attributes = {}
+          offset = 0
+
+          while offset < content.bytesize
+            space_pos = content.index(" ", offset)
+            break unless space_pos
+
+            length_str = content[offset, space_pos - offset]
+
+            unless length_str.match?(/\A\d+\z/)
+              raise ArgumentError, "Invalid length format in PAX header: '#{length_str}'"
+            end
+
+            length = length_str.to_i
+            if offset + length > content.bytesize
+              raise ArgumentError, "Length beyond PAX header: '#{content[offset..]}'"
+            end
+            record = content[offset, length]
+
+            keyword_value = record[(space_pos - offset + 1)..-2]
+            if keyword_value.include?("=")
+              keyword, value = keyword_value.split("=", 2)
+              attributes[keyword] = value
+            end
+
+            offset += length
+          end
+          attributes
+        end
+      end
+
+      # Creates a new PaxHeader from attributes hash.
+      def initialize(attributes = {})
+        @attributes = attributes.transform_keys(&:to_s)
+      end
+
+      # The size value from PAX attributes. Raises Minitar::InvalidTarStream if the value is
+      # not a non-negative decimal integer.
+      def size
+        value = @attributes["size"]
+        return if value.nil?
+
+        unless value.to_s.match?(/\A\d+\z/)
+          raise Minitar::InvalidTarStream, "Invalid PAX size value: #{value.to_s.inspect}"
+        end
+
+        value.to_i
+      end
+
+      # The path value from PAX attributes
+      def path = @attributes["path"]
+
+      # The mtime value from PAX attributes
+      def mtime = @attributes["mtime"]&.to_f
+
+      # Returns a string representation of the PAX header content.
+      def to_s
+        @attributes.map do |keyword, value|
+          keyword_value = " #{keyword}=#{value}\n"
+          record = keyword_value
+          begin
+            length = record.bytesize
+            length_str = length.to_s
+            record = "#{length_str}#{keyword_value}"
+          end while record.size != length # standard:disable Lint/Loop
+          record
+        end.join
+      end
+    end
+  end
+end
+
+module Hokusai
+  module Deps
+    # Public: Class to extract an uncompressed tarball
+    #         Adapted for MRuby from Minitar's implementation
+    #         https://github.com/halostatue/minitar/blob/main/lib/minitar.rb
+    class Microtar
+      # The base class for any Minitar error.
+      Error = Class.new(::StandardError)
+      # Raised when a wrapped data stream class is not seekable.
+      NonSeekableStream = Class.new(Error)
+      # The exception raised when operations are performed on a stream that has previously
+      # been closed.
+      ClosedStream = Class.new(Error)
+      # The exception raised when a filename exceeds 256 bytes in length, the maximum
+      # supported by the standard Tar format.
+      FileNameTooLong = Class.new(Error)
+      # The exception raised when a data stream ends before the amount of data expected in the
+      # archive's PosixHeader.
+      UnexpectedEOF = Class.new(Error)
+      # The exception raised when a file contains a relative path in secure mode (the default
+      # for this version).
+      SecureRelativePathError = Class.new(Error)
+      # The exception raised when an entry name cannot be safely written on the current
+      # platform (for example, a name containing `:` on Windows, which may address an NTFS
+      # alternate data stream).
+      UnsafeFileNameError = Class.new(Error)
+      # The exception raised when a file contains an invalid POSIX header.
+      InvalidTarStream = Class.new(Error)
+
+      class Reader
+        include Enumerable
+
+        module InvalidEntryStream
+          def read(*) = raise Microtar::ClosedStream
+
+          def getc = raise Microtar::ClosedStream
+
+          def rewind = raise Microtar::ClosedStream
+
+          def closed? = true # :nodoc:
+        end
+
+        class EntryStream
+          PosixHeader::FIELDS.each do |field|
+            attr_reader field.to_sym
+          end
+
+          def initialize(header, io)
+            @io = io
+            @name = header.name
+            @mode = header.mode
+            @uid = header.uid
+            @gid = header.gid
+            @size = header.size
+            @mtime = header.mtime
+            @checksum = header.checksum
+            @typeflag = header.typeflag
+            @linkname = header.linkname
+            @magic = header.magic
+            @version = header.version
+            @uname = header.uname
+            @gname = header.gname
+            @devmajor = header.devmajor
+            @devminor = header.devminor
+            @prefix = header.prefix
+            @read = 0
+            @orig_pos = @io.pos
+          end
+
+          # Reads `len` bytes (or all remaining data) from the entry. If `out_string`
+          # is provided, the read data is stored there instead of allocating a new
+          # string. Returns `nil` if there is no more data to read.
+          def read(len = nil, out_string = nil)
+            return nil if @read >= @size
+
+            len ||= @size - @read
+            max_read = [len, @size - @read].min
+
+            ret =
+              if out_string
+                @io.read(max_read, out_string)
+              else
+                @io.read(max_read)
+              end
+
+            @read += ret.bytesize
+            ret
+          end
+
+          def getc
+            return nil if @read >= @size
+            ret = @io.getc
+            @read += 1 if ret
+            ret
+          end
+
+          # Returns `true` if the entry represents a directory.
+          #
+          # This is primarily controlled by #typeflag `5`, but if the #typeflag is `0` or `\0`,
+          # filenames that end with a forward slash (`/`) will be treated as directories for
+          # compatibility purposes.
+          def directory?
+            case @typeflag
+            when "5"
+              true
+            when "0", "\0"
+              @name.end_with?("/")
+            else
+              false
+            end
+          end
+
+          # Returns `true` if the entry represents a plain file.
+          def file?
+            (@typeflag == "0" || @typeflag == "\0") && !@name.end_with?("/")
+          end
+
+          # Returns `true` if the current read pointer is at the end of the EntryStream data.
+          def eof? = @read >= @size
+
+          # Returns the current read pointer in the EntryStream.
+          def pos = @read
+
+          alias_method :bytes_read, :pos
+
+          # Sets the current read pointer to the beginning of the EntryStream.
+          def rewind
+            @io.pos = @orig_pos
+            @read = 0
+          end
+
+          # Returns the full and proper name of the entry.
+          def full_name
+            if @prefix != ""
+              File.join(@prefix, @name)
+            else
+              @name
+            end
+          end
+
+          # Returns false if the entry stream is valid.
+          def closed? = false
+
+          # Closes the entry.
+          def close = invalidate
+
+          private
+
+          def invalidate
+            extend InvalidEntryStream
+          end
+        end
+
+        # With no associated block, Reader::open is a synonym for Reader::new. If the optional
+        # code block is given, it will be passed the new _reader_ as an argument and the Reader
+        # object will automatically be closed when the block terminates. In this
+        # instance, Reader::open returns the value of the block.
+        def self.open(io)
+          reader = new(io)
+          return reader unless block_given?
+
+          # This exception context must remain, otherwise the stream closes on open even if
+          # a block is not given.
+          begin
+            yield reader
+          ensure
+            reader.close
+          end
+        end
+
+        # Creates and returns a new Reader object.
+        def initialize(io)
+          @io = io
+          @init_pos = begin
+            io.pos
+          rescue
+            nil
+          end
+        end
+
+        # Iterates through each entry in the data stream.
+        def each_entry
+          return to_enum unless block_given?
+
+          loop do
+            return if @io.eof?
+
+            header = Microtar::PosixHeader.from_stream(@io)
+            raise Microtar::InvalidTarStream unless header.valid?
+            return if header.empty?
+
+            raise Microtar::InvalidTarStream if header.size < 0
+
+            if header.long_name?
+              name_block = (header.size / 512.0).ceil * 512
+
+              long_name = @io.read(name_block).rstrip
+              header = Microtar::PosixHeader.from_stream(@io)
+
+              return if header.empty?
+              header.long_name = long_name
+            elsif header.pax_header? || header.global_pax_header?
+              pax_attributes = {}
+
+              # Consecutive extended headers replace one another: only the last one applies to
+              # the next entry (matching GNU tar and `bsdtar` / `libarchive`). Global headers
+              # (`g`) are skipped without being read.
+              while header.pax_header? || header.global_pax_header?
+                if header.global_pax_header?
+                  skip_bytes((header.size / 512.0).ceil * 512)
+                else
+                  pax_attributes = Microtar::PaxHeader.from_stream(@io, header).attributes
+                end
+
+                header = Microtar::PosixHeader.from_stream(@io)
+                return if header.empty?
+
+                raise Microtar::InvalidTarStream unless header.valid?
+                raise Microtar::InvalidTarStream if header.size < 0
+              end
+
+              pax_size = Microtar::PaxHeader.new(pax_attributes).size
+              header.size = pax_size if pax_size
+            end
+
+            entry = EntryStream.new(header, @io)
+            size = entry.size
+
+            yield entry
+
+            skip = (512 - (size % 512)) % 512
+            try_seek(size - entry.bytes_read)
+
+            @io.read(skip) # discard trailing zeros
+            # make sure nobody can use #read, #getc or #rewind anymore
+            entry.close
+          end
+        end
+
+        alias_method :each, :each_entry
+
+        # Returns `false` if the reader is open (it never closes).
+        def closed? = false
+
+        def close = nil
+
+        private
+
+        # Skips `bytes` bytes of the stream without retaining them, seeking when the stream
+        # supports it and reading in bounded chunks otherwise. Raises Microtar::UnexpectedEOF if
+        # the stream ends before or immediately after the skipped data, since a header must
+        # always follow.
+        def skip_bytes(bytes)
+          try_seek(bytes)
+  
+          raise Microtar::UnexpectedEOF if @io.eof?
+        end
+
+        def try_seek(bytes)
+          @io.seek(bytes, IO::SEEK_CUR)
+        rescue RangeError
+          # This happens when skipping the large entry and the skipping entry size exceeds
+          # maximum allowed size (varies by platform and underlying IO object).
+          max = 2147483647
+          skipped = 0
+          while skipped < bytes
+            to_skip = [bytes - skipped, max].min
+            @io.seek(to_skip, IO::SEEK_CUR)
+            skipped += to_skip
+          end
+        end
+      end
+    end
+  end
+end
+
+module Hokusai
+  module Deps
+    # class RubyResolver
+    #   def self.write_to_file(path, filename)
+    #     File.open(filename, "w") { |io| io << new(path).code }
+    #   end
+
+    #   def initialize(file_path, document = File.read(file_path), seen = {})
+    #     @file_path = File.expand_path(file_path)
+    #     @document = document
+    #     @seen = seen
+    #     @seen[@file_path] = true
+    #   end
+
+    #   def code
+    #     substitute_paths!
+    #     resolve_imports!
+    #     @document
+    #   end
+
+    #   private
+
+    #   def substitute_paths!
+    #     @document = @document
+    #       .gsub(/\b__dir__\b/, File.dirname(@file_path).inspect)
+    #       .gsub(/\b__FILE__\b/, @file_path.inspect)
+    #   end
+
+    #   def resolve_imports!
+    #     dir = File.dirname(@file_path)
+
+    #     @document = @document.gsub(/require_relative\s+["']([^"']+)["']/) do
+    #       rel = $1
+    #       rel = "#{rel}.rb" unless rel.end_with?(".rb")
+    #       resolved = File.expand_path(rel, dir)
+
+    #       # require_relative loads a file once
+    #       @seen[resolved] ? "" : RubyResolver.new(resolved, File.read(resolved), @seen).code
+    #     end
+    #   end
+    # end
+
+    # Public: A class for evaluating a hokusai-pocket dependency manfiest
+    class Manifest
+      def self.const_missing(name)
+        sandbox = Hokusai::Deps::Sandbox
+        sandbox.const_defined?(name) ? sandbox.const_get(name) : name
+      end
+      
+      attr_reader :path, :imports, :exports, :pending
+
+      module DSL
+        def imports
+          @imports
+        end
+
+        def exports
+          @exports
+        end
+
+        def import(&block)
+          @imports = Imports.import(&block)
+        end
+
+        def export(namespace = nil, &block)
+          @exports = Exports.export(namespace, &block)
+        end
+
+        class Imports
+          attr_reader :dependencies
+
+          def self.import(&block)
+            obj = new
+
+            obj.instance_eval(&block)
+
+            obj
+          end
+
+          def initialize
+            @dependencies = []
+          end
+
+          def remote(url: nil, github: nil, path: nil, sha: nil, tag: nil, branch: nil)
+            if !github.nil? then source = Sources::GitHub.new(github, sha: sha, tag: tag, branch: branch)
+            elsif !url.nil? then source = Sources::Remote.new(url)
+            else
+              raise Hokusai::Error.new("Unsupported source, not in { :url, :github}")
+            end
+
+            dependencies << source
+          end
+        end
+
+        class Exports
+          def self.export(namespace, &block)
+            obj = new(namespace)
+            
+            obj.instance_eval(&block)
+
+            raise Hokusai::Error.new("Manfiest has no entrypoint!") if obj.entrypoint.nil?
+
+            obj
+          end
+
+          attr_reader :entrypoint, :namespace, :fonts, :images, :musics
+
+          def initialize(namespace)
+            @namespace = namespace.to_s
+            @entrypoint = nil
+            @fonts = {}
+            @images = {}
+            @musics = {}
+          end
+
+          def entrypoint(path = nil)
+            return @entrypoint if path.nil?
+
+            @entrypoint = path
+          end
+
+          def assets(&block)
+            @assets = block
+          end
+
+          def load_assets
+            instance_eval(&@assets) if @assets
+          end
+
+          def font(name, path, size: 36, codepoints: nil, activate: false)
+            @fonts[name.to_s] = { path: path, size: size, codepoints: codepoints, activate: activate }
+          end
+
+          def image(name, path)
+            @images[name.to_s] = path
+          end
+
+          def music(name, path)
+            @musics[name.to_s] = path
+          end
+        end
+      end
+
+      DOWNLOAD_PATH = "compositions"
+      LOCKFILE = "hokusai.lock"
+      include DSL
+
+      attr_reader :path, :from, :registry, :done, :lock, :parsed
+
+      # Public: Initialize a manifest
+      # 
+      # path - the path to this module's manifest relative to the project root
+      # from - the dependent source for this module,
+      def initialize(path = "Pocketfile", from: nil, registry: nil, lock: nil)
+        @path = path
+        @from = from
+        @registry = registry || Hokusai::Deps::Registry.new
+        @registry << self
+        @done = resolved?
+        @pending = 0
+  
+        if lock.nil? && File.exists?(LOCKFILE)
+          @lock = JSON.parse(File.read(LOCKFILE))
+        elsif lock.nil?
+          @lock = {}
+        else
+          @lock = lock
+        end
+      end
+
+      def dir_name
+        from ? from.dir_name : "root"
+      end
+
+      def root
+        File.join(DOWNLOAD_PATH, dir_name)
+      end
+
+      def load!
+        parse
+
+        dstack = []
+        stack = dependencies
+
+        while !stack.empty?
+          man = stack.pop
+          man.parse if man.resolved?
+          dstack << man
+
+          stack.concat man.dependencies
+        end
+
+        dstack.reverse.uniq(&:name)
+      end
+
+      def resolved?
+        (!path.nil? && File.exist?(path))
+      end
+
+      def fetching?
+        @fetching
+      end
+
+      def fetching!
+        @fetching = true
+      end
+
+      def ready?
+        done? && dependencies.all?(&:done?)
+      end
+
+      def done?
+        @done
+      end
+
+      def done!
+        @done = true
+      end
+
+      def name
+        from&.name || "root"
+      end
+
+      def key
+        from&.hash || "root".hash
+      end
+
+      def parse
+        file = File.read(path)
+        instance_eval(file)
+        @parsed = true
+      end
+
+      def dependencies
+        if (imports&.dependencies&.size || 0) > 0
+          @deps ||= imports&.dependencies&.map do |source|
+            manifest_location = File.join(DOWNLOAD_PATH, source.dir_name, "Pocketfile")
+            registry[source.key] || Manifest.new(manifest_location, from: source, registry: registry, lock: lock)
+          end
+        else
+          []
+        end
+      end
+
+      def execute
+        parse if resolved?
+
+        dependencies.each do |manifest|
+          if manifest.resolved?
+            manifest.done!
+            next
+          end
+
+          next if manifest.fetching?
+          
+          manifest.fetching!
+          fetch(manifest)
+        end
+      end
+
+      def ensure_dir(*parts)
+        agg = "."
+        while part = parts.shift
+          Dir.mkdir("#{agg}/#{part}") unless Dir.exists?("#{agg}/#{part}")
+
+          agg = "#{agg}/#{part}"
+        end
+      end
+
+      def fetch(manifest)
+        manifest.from.fetch(manifest) do |res|
+          res.follow! do |res|
+            unless res.code == 200
+              raise Hokusai::Error.new("Could not fetch manifest: #{name} #{res.inspect}")
+
+              next
+            end
+            
+            path = [DOWNLOAD_PATH, manifest.dir_name]
+
+            ensure_dir(*path)
+            ensure_dir(DOWNLOAD_PATH, ".cache", manifest.dir_name)
+            io = File.open(File.join(DOWNLOAD_PATH, ".cache", manifest.dir_name, "download.tar.gz"), "w+")
+            
+            begin
+              # we need to slurp the whole gzip
+              # because mruby-libdeflate expects a string
+              gzip = res.body.all
+              decompressor = Deflate::Decompressor.new
+              tar = decompressor.gzip(gzip)
+              io << tar
+              io.rewind
+
+              reader = Microtar::Reader.new(io)
+              reader.each_entry do |entry|
+                # strip the generated path
+                file_path = entry.name.split(File::SEPARATOR)
+                file_path.shift
+
+                if entry.directory? then ensure_dir(*path, *file_path)
+                elsif entry.file? 
+                  rest = [*path, *(file_path[0...-1])]
+
+                  ensure_dir(*rest)
+                  File.open([*rest, file_path.last].join(File::SEPARATOR), "w") do |io|
+                    while data = entry.read
+                      io << data
+                    end
+                  end
+                end
+              end
+
+              # res.body is a tar.gz
+              # unpack.
+              # we unpack according to name?
+              parse
+            ensure
+              @pending -= 1
+              manifest.done!
+              io.close
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+module Hokusai
+  module Deps
+    module Sandbox; end
+
+    class Proxy
+      def initialize(mod)
+        @mod = mod
+      end
+
+      def method_missing(method, *args, **kwargs, &block)
+        if method =~ /^[A-Z]+[a-z0-9\_]*/ && @mod.const_defined?(method)
+          obj = @mod.const_get(method)
+          if obj.is_a?(Class) || !obj.is_a?(Module)
+            return obj
+          else
+            return Proxy.new(obj)
+          end
+        else
+          if method.to_s == "+@"
+            @mod
+          else
+            @mod.send(method, *args, **kwargs, &block)
+          end
+        end
+      end
+    end
+
+    class Loader
+      def self.from(path = "Pocketfile")
+        manifest = Manifest.new(path)
+        manifest.parse
+
+        new(manifest)
+      end
+
+      def asset_path(*args)
+        File.join("compositions", *args)
+      end
+
+      def initialize(manifest)
+        @manifest = manifest
+        manifest.load!.each do |dep|
+          entry = dep.exports.entrypoint
+          code = RubyResolver.new(File.join(dep.root, entry)).code
+          Sandbox.module_eval(code)
+
+          Hokusai::Backend.on_dependency_assets do
+            dep.exports.load_assets
+            ns = dep.exports.namespace
+
+            dep.exports.images.each do |name, path|
+              Hokusai.images.register "#{ns}/#{name}", Hokusai::Image.from_file(File.join(dep.root, path.to_s))
+            end
+
+            dep.exports.musics.each do |name, path|
+              Hokusai.musics.register "#{ns}/#{name}", Hokusai::Music.from_file(File.join(dep.root, path.to_s))
+            end
+
+            dep.exports.fonts.each do |name, data|
+              Hokusai.fonts.register "#{ns}/#{name}", Hokusai::Font.from_ext(File.join(dep.root, data[:path].to_s), data[:size].to_i, data[:codepoints])
+              if data[:activate]
+                Hokusai.fonts.activate "#{ns}/#{name}"
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+end
+
+module Hokusai
   # Internal: Compile time patches for various sources
   module Patches
     # Internal: Patch for SDL Touch handling
@@ -11945,6 +13811,7 @@ MRuby::CrossBuild.new("platform") do |conf|
   conf.ports :posix
   conf.gem core: "mruby-regexp"
   conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
+  conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
   <%= gem_config %>
 
   # Generate mrbc command
@@ -11962,6 +13829,8 @@ MRuby::CrossBuild.new("platform") do |conf|
   conf.host_target = "x86_64-w64-mingw32"  # required for `for_windows?` used by `mruby-socket` gem
 
   conf.cc.command = "\#{conf.host_target}-gcc-posix"
+  conf.cxx.command = "\#{conf.host_target}-g++-posix"
+
   conf.cc.flags += %w[-O2]
   conf.linker.command = conf.cc.command
   conf.archiver.command = "\#{conf.host_target}-gcc-ar"
@@ -11970,6 +13839,7 @@ MRuby::CrossBuild.new("platform") do |conf|
   conf.ports :win
   conf.gem core: "mruby-regexp"
   conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
+  conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
   <%= gem_config %>
 
   conf.gembox "default"
@@ -11983,9 +13853,12 @@ MRuby::CrossBuild.new("platform") do |conf|
   else
     toolchain :gcc
   end
+
+  conf.cxx.command = "g++"
   conf.ports :posix
   conf.gem core: "mruby-regexp"
   conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
+  conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
   <%= gem_config %>
 
   conf.gembox "default"
@@ -12559,6 +14432,11 @@ module Hokusai
     @tmpdir = val
   end
 
+  # Public: Access the dependency registry
+  def self.deps
+    @deps ||= Deps::Proxy.new(Deps::Sandbox)
+  end
+
   # Public: Access the font registry
   #
   # Returns a [Hokusai::FontRegistry](/api/Hokusai/FontRegistry)
@@ -12661,6 +14539,14 @@ module Hokusai
   # **Backend:** Provides the mouse position callback
   def self.on_set_mouse_position(&block)
     @on_set_mouse_position = block
+  end
+
+  def self.monitor_size
+    @on_monitor_size&.call
+  end
+
+  def self.on_monitor_size(&block)
+    @on_monitor_size = block
   end
 
   # Public: Sets the mouse position

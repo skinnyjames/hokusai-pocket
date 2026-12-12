@@ -23,5 +23,5 @@ hp_font_wrapper* hp_font_get(mrb_state* mrb, mrb_value self);
   @param mrb the mrb vm
 */
 void mrb_define_hokusai_font_class(mrb_state* mrb);
-
+float hp_font_spacing(int height, hp_font_wrapper* wrapper);
 #endif
