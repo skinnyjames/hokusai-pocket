@@ -22,6 +22,11 @@ HP_FLAG_BORDERLESS_WINDOWED_MODE = 32768 # Set to run program in borderless wind
 HP_FLAG_MSAA_4X_HINT = 32                # Set to try enabling MSAA 4X
 HP_FLAG_INTERLACED_HINT = 65536          # Set to try enabling interlaced video format (for V3D)
 
+def __hokusai_reload_binding
+  Hokusai::Backend.instance_variable_set(:@running, true)
+  binding
+end
+
 module Hokusai
   # A class for traversing a hokusai-pocket project
   # Yields every file that's required (depth-first)
@@ -63,11 +68,6 @@ module Hokusai
   #   end
   # end
   class Backend
-    def self.htop  
-      @running = true
-      binding
-    end
-
     # Public: Run a hokusai-pocket app.  Blocking until app is exited.
     #
     # klass - a Hokusai::Block.class
@@ -323,28 +323,40 @@ module Hokusai
       # Returns nothing.
       def hot_reload=(entrypoint)
         @mtimes = {}
-        topper = entrypoint
+        topper = File.expand_path(entrypoint)
+
+        unless File.exist?(topper)
+          raise ConfigError.new("hot_reload: #{topper} not found (cwd: #{Dir.pwd})")
+        end
   
         on_reload do
           reload = false
 
-          mtime = File::Stat.new(topper).mtime
-          if !@mtimes[topper]
-            @mtimes[topper] = mtime
-          elsif @mtimes[topper] < mtime
-            reload = true
-            eval RubyResolver.new(topper).code, Backend.htop
-            @mtimes[topper] = mtime
+          files = [topper]
+          begin
+            Reloader.new(topper).traverse { |file| files << file }
+          rescue
+            next false 
           end
 
-          Reloader.new(topper).traverse do |file|
-            mtime = File::Stat.new(file).mtime
+          files.each do |file|
+            mtime = begin
+              File::Stat.new(file).mtime
+            rescue
+              next
+            end
+
             if !@mtimes[file]
               @mtimes[file] = mtime
             elsif @mtimes[file] < mtime
               reload = true
+              begin
+                eval RubyResolver.new(file).code, __hokusai_reload_binding
+              rescue SyntaxError, StandardError => e
+                puts "reload failed: #{e.message}"
+                next false
+              end
 
-              eval RubyResolver.new(file).code, Backend.htop
               @mtimes[file] = mtime
             end
           end
