@@ -31,6 +31,7 @@ module Docs
     end
 
     def add_edge(from, to)
+      return if to.nil? || from.nil?
       return if from == to
 
       from_vertex = vertices[from]
@@ -410,12 +411,22 @@ layout: doc
         '<Badge type="danger" text="deprecated" />'
       end
 
+      brackets = false
+      if method[:method] =~ /^\[\]/
+        brackets = true
+      end
+
       io << "## "
       io << "." if method[:singleton]
       io << "#" unless method[:singleton]
-      io << method[:method].to_s.gsub("!", "\\!")
-      unless method[:doc].arguments.empty?
-        io << "(#{group_args(method[:doc].arguments)})"
+      
+      if brackets
+        io << "[#{group_args(method[:doc].arguments)}]"
+      else
+        io <<  method[:method].to_s.gsub("!", "\\!")
+        unless method[:doc].arguments.empty?
+          io << "(#{group_args(method[:doc].arguments)})"
+        end
       end
       io.puts " #{badge}"
       io.puts "\n"

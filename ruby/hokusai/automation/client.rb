@@ -1,100 +1,46 @@
 require_relative "./constants"
-require "json"
-require "uri"
-require "rest-client"
+require_relative "./client/block"
 
 module Hokusai
   module Automation
+    # Public: A client used to automate Hokusai application
     class Client
-      class Block
-        attr_reader :uuid, :client
+      attr_reader :transport
 
-        def self.locate(selector, client)
-          value = client.make_request("commands/locate", { selector: selector })
-          new(value, client)
-        end
-
-        def self.locate_all(selector, client)
-          value = client.make_request("commands/locate", { selector: selector })
-
-          value.map do |val|
-            new(val, client)
-          end
-        end
-
-        def initialize(uuid, client)
-          @uuid = uuid
-          @client = client
-        end
-
-        [[:left, 0], [:middle, 1], [:right, 2]].each do |(type, button)|
-          define_method("#{type}_click") do
-            client.make_request("commands/click", {uuid: uuid, button: button})
-          end
-
-          define_method("#{type}_mouseup") do
-            client.make_request("commands/mouseup", {uuid: uuid, button: button})
-          end
-        end
-    
-        def click
-          left_click
-        end
-
-        def mouseup
-          left_mouseup
-        end
-
-        def prop(name)
-          client.make_request("commands/attribute", { uuid: uuid, attribute_name: name})
-        end
-
-        def invoke(name)
-          client.make_request("commands/invoke", {uuid: uuid, method: name})
-        end
-
-        def hover
-          client.make_request("commands/hover", { uuid: uuid })
-        end
-
-        def drag_to(x, y)
-          client.make_request("commands/drag", {uuid: uuid, x: x, y: y})
-        end
-
-        def send_keys(keys)
-          case keys
-          when String
-            encoded = KeysTranscoder.encode(keys.chars)
-          else
-            encoded = KeysTranscoder.encode(keys)
-          end
-
-          client.make_request("commands/keyboard", {uuid: uuid, keys: encoded})
-        end
-    
-        def scroll(to)
-          client.make_request("commands/wheel", {id: uuid, scroll_amount: to})
+      # Public: Initializer
+      #
+      # transport - a compatible transport
+      #
+      def initialize(transport)
+        @transport = transport
+        loop do
+          break if make_request("ready", {})
         end
       end
 
-      attr_reader :host, :port
-
-      def self.start(host = "localhost", port=3000)
-        new URI.parse("http://#{host}:#{port}")
+      # Internal: Makes a request across the transport
+      #
+      # command - One of Hokusai::Automation::ROUTES.keys (String)
+      # data - a hash of related command data
+      # 
+      # Returns the value from the command (anything)
+      def make_request(command, data)
+        transport.request(command, data)
       end
 
-      def self.start_unix(path)
-        new URI.parse("unix://#{path}")
+      # Public: Closes the transport
+      #
+      # Returns nothing
+      def close
+        transport.close
       end
 
-      def initialize(uri)
-        @host = uri.host
-        @port = uri.port
-        @http = RestClient::Resource.new("#{uri.host}:#{uri.port}")
-
-        wait_until_ready
-      end
-
+      # Public: Locates a Hokusai::Block by it's node selector
+      #
+      # selector - a Node/Ast selector string
+      # block - a callback that yields the located Client::Block
+      # 
+      # Returns Client::Block if no callback provided
       def block(selector)
         block = Client::Block.locate(selector, self)
         if block_given?
@@ -104,63 +50,9 @@ module Hokusai
         end
       end
 
+      # Public: alias for block
       def blocks(selector)
-        Client::Block.locate_all(selector, self)
-      end
-
-      def make_request(command, json)
-        begin
-          res = @http[command].post(json.to_json, headers)
-
-          if res.code == 200
-            JSON.parse(res.body)["value"]
-          else
-            raise Automation::Error.new("Got status code #{res.code} - #{res.body}")
-          end
-        rescue StandardError => ex
-          raise Automation::Error.new("Failed to make request: #{ex}")
-        end
-      end
-
-      def wait_until_stopped(timeout: 2, interval: 0.2)
-        time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        val = nil
-
-        while (Process.clock_gettime(Process::CLOCK_MONOTONIC) - time) < timeout
-          begin
-            res = @http["ready"].post
-            if res.code != 200
-              break
-            else
-              sleep interval
-            end
-          rescue
-            sleep interval
-          end
-        end
-      end
-
-      def wait_until_ready(timeout: 2, interval: 0.2)
-        time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        val = nil
-
-        while (Process.clock_gettime(Process::CLOCK_MONOTONIC) - time) < timeout
-          begin
-            @http.start
-            res = @http["ready"].post
-            if res.code == 200
-              break
-            else
-              sleep interval
-            end
-          rescue
-            sleep interval
-          end
-        end
-      end
-
-      def headers
-        {"Content-Type" => "application/json" }
+        Client::Block.locate(selector, self)
       end
     end
   end

@@ -194,14 +194,31 @@ end
 ```
 
 
-## #start_automation_driver <Badge type="warning" text="internal" />
+## #automate(automation_driver) <Badge type="info" text="public" />
 
-<p>Not implemented</p>
+<p>Automate this application using (automation_driver)</p>
 
+#### Arguments
 
-## #automate <Badge type="warning" text="internal" />
+*  _automation_driver_ - a [Hokusai::Automation::Driver](/api/Hokusai/Automation/Driver) configured with a compatible transport. see [Hokusai::Automation::TCPServer](/api/Hokusai/Automation/TCPServer)
 
-<p>Not implemented</p>
+### Examples
+
+```ruby
+server = Hokusai::Automation::TCPServer.new("127.0.0.1", 4666)
+driver = Hokusai::Automation::Driver.new(server)
+#
+Hokusai::Backend.run(App) do |config|
+  config.automate(driver)
+end
+#
+# in a another process, for example
+transport = Hokusai::Automation::TCPClient.new("127.0.0.1", 4666)
+client = Hokusai::Automation::Client.new(transport)
+#
+client.block("#button", &:click)
+p client.block("#page").prop("content") # => "Clicked!"
+```
 
 
 ## #after_load(&block) <Badge type="info" text="public" />

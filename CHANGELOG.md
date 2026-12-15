@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.0
+
+### Added
+
+* Adds initial dependency management via `hokusai-pocket install`
+* Adds initial automation / e2e testing via `Hokusai::Automation`
+* Adds layouting features (align/justify/gap) and ability to use percentages in width/height props
+* blend_mode_begin("mask") is now supported for masking commands onto a texture
+* new methods: `Hokusai.monitor_size` and `Hokusai.set_window_position(x,y)`
+
+### Modified
+
+* font spacing / measuring is improved.
+
+### Bugfix
+
+* In certain cases, a nested provision was not shadowing an outer one.
+
 ## 0.10.0
 
 * Adds mruby-cbor to dependencies.

@@ -40,7 +40,7 @@ Returns Hokusai::Outline
 ### Examples
 
 ```ruby
-Hokuasi::Outline.convert("1.0,0.0,1.0,0.0")
+Hokusai::Outline.convert("1.0,0.0,1.0,0.0")
 # Hokusai::Outline(@top = 1.0, @right = 0.0, @bottom = 1.0, @left = 0.0)
 ```
 

@@ -7,6 +7,15 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
 
   computed :reverse, default: false
   computed :vertical, default: true
+  computed :justify, default: nil, convert: proc(&:to_sym)
+  computed :align, default: nil, convert: proc(&:to_sym)
+  computed :gap, default: nil, convert: proc(&:to_f)
+
+  def before_render(canvas)
+    canvas.justify = justify if justify
+    canvas.align = align if align
+    canvas.gap = gap if gap
+  end
 
   def before_updated
     width, height = compute_size
@@ -32,13 +41,10 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
         w += block.node.meta.get_prop?(:width)&.to_f || 0.0
       end
     else
+      w += children.sum { |block| block.node.meta.get_prop?(:width)&.to_f || 0.0 }
       h = children.map {|block| block.node.meta.get_prop?(:height)&.to_f || 0.0 }.max
     end
-
-    if @last && h < @last.height
-      h = @last.height
-    end
-
+    
     node.meta.set_prop(:height, h)
 
     [w, h]
@@ -47,8 +53,8 @@ class Hokusai::Blocks::Dynamic < Hokusai::Block
   def render(canvas)
     canvas.vertical = vertical
     canvas.reverse = (reverse == true || reverse == "true")
-    @last = canvas
-
+    
+    
     yield canvas
   end
 end

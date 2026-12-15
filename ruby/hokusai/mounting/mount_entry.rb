@@ -40,10 +40,10 @@ module Hokusai
         EOF
       end
 
-      def with_block(new_block, supercede_parent: false)
+      def with_block(new_block, supercede_parent: false, providers: nil)
         parent_block = supercede_parent ? block : parent
 
-        MountEntry.new(index, ast, new_block, parent_block, target, context: ctx, providers: mount_providers)
+        MountEntry.new(index, ast, new_block, parent_block, target, context: ctx, providers: providers || mount_providers)
       end
 
       def mount(context: nil, providers: {})

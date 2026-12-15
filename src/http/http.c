@@ -84,7 +84,16 @@ static void hp_on_http_response(tlsuv_http_resp_t *resp, void* data)
 
   mrb_funcall(mrb, ctx->res, "code=", 1, mrb_int_value(mrb, resp->code));
   mrb_funcall(mrb, ctx->res, "status=", 1, mrb_str_new_cstr(mrb, resp->status));
+  mrb_value headers = mrb_hash_new(mrb);
+  tlsuv_http_hdr* h;
+  LIST_FOREACH(h, &resp->headers, _next) {
+    mrb_value hname = mrb_str_new_cstr(mrb, h->name);
+    mrb_value hval  = mrb_str_new_cstr(mrb, h->value);
 
+    mrb_hash_set(mrb, headers, hname, hval);
+  }
+
+  mrb_funcall(mrb, ctx->res, "headers=", 1, headers);
   if (mrb->exc) { mrb_print_error(mrb); mrb->exc = NULL; }
   mrb_gc_arena_restore(mrb, ai);
 }

@@ -22,6 +22,11 @@ HP_FLAG_BORDERLESS_WINDOWED_MODE = 32768 # Set to run program in borderless wind
 HP_FLAG_MSAA_4X_HINT = 32                # Set to try enabling MSAA 4X
 HP_FLAG_INTERLACED_HINT = 65536          # Set to try enabling interlaced video format (for V3D)
 
+def __hokusai_reload_binding
+  Hokusai::Backend.instance_variable_set(:@running, true)
+  binding
+end
+
 module Hokusai
   # A class for traversing a hokusai-pocket project
   # Yields every file that's required (depth-first)
@@ -63,33 +68,41 @@ module Hokusai
   #   end
   # end
   class Backend
-    def self.htop  
-      @running = true
-      binding
-    end
-
     # Public: Run a hokusai-pocket app.  Blocking until app is exited.
     #
     # klass - a Hokusai::Block.class
     # block - a callback to configure the application
     def self.run(klass, &block)
       return if @running
-      config = Backend::Config.new
-      block.call config
 
-      obj = new(klass, config)
-      obj.run
+      backend = new do |config|
+        block.call(config)
+      end
+
+      backend.run(klass.mount)
+    end
+
+    # Internal: Hook for Hokusai::Deps::Loader to register assets
+    # 
+    ## block - a callback to register assets
+    def self.on_dependency_assets(&block)
+      @on_dependency_assets = block
+    end
+
+    # Internal: Called from C layer to register assets
+    def self.load_dependency_assets
+      @on_dependency_assets&.call
     end
 
     attr_reader :app, :config
 
     # Internal: constructor for Backend
     # 
-    # app - a Hokusai::Block.class
-    # config - a Hokusai::Backend::Config
-    def initialize(app, config)
-      @app = app
-      @config = config
+    # block - a callback that yields [Backend::Config](/api/Hokusai/Backend/Config)
+    def initialize
+      @config = Backend::Config.new
+      
+      yield @config
     end
 
     # Public: Configure the properties of a hokusai pocket app
@@ -222,8 +235,6 @@ module Hokusai
         @automation_driver = nil
         @background = Hokusai::Color.new(255, 255, 255)
         @after_load_cb = nil
-        @host = "127.0.0.1"
-        @port = 4333
         @automated = false
         @on_reload_proc = nil
         @event_waiting = true
@@ -272,18 +283,37 @@ module Hokusai
         @voice_accessibility_hot_key_type || :toggle
       end
 
-      # Internal: Not implemented
       def start_automation_driver
-        raise ConfigError.new("Need a Hokusai::Driver in order to automate") if automation_driver.nil?
-
-        automation_driver.serve(host, port)
+        automation_driver.serve
       end
 
-      # Internal: Not implemented
-      def automate(host, port)
-        self.host = host
-        self.port = port
-        self.automated = true
+      # Public: Automate this application using (automation_driver)
+      #
+      # automation_driver - a [Hokusai::Automation::Driver](/api/Hokusai/Automation/Driver) configured with a compatible transport.
+      #                       see [Hokusai::Automation::TCPServer](/api/Hokusai/Automation/TCPServer)
+      #
+      # Examples
+      #
+      #   server = Hokusai::Automation::TCPServer.new("127.0.0.1", 4666)
+      #   driver = Hokusai::Automation::Driver.new(server)
+      #   #
+      #   Hokusai::Backend.run(App) do |config|
+      #     config.automate(driver)
+      #   end
+      #   #
+      #   # in a another process, for example
+      #   transport = Hokusai::Automation::TCPClient.new("127.0.0.1", 4666)
+      #   client = Hokusai::Automation::Client.new(transport)
+      #   #
+      #   client.block("#button", &:click)
+      #   p client.block("#page").prop("content") # => "Clicked!"
+      #
+      def automate(automation_driver)
+        if driver = automation_driver
+          self.event_waiting = false
+          self.automated = true
+          self.automation_driver = driver
+        end
       end
 
       # Public: Called after the OpenGL context is established.
@@ -312,28 +342,40 @@ module Hokusai
       # Returns nothing.
       def hot_reload=(entrypoint)
         @mtimes = {}
-        topper = entrypoint
+        topper = File.expand_path(entrypoint)
+
+        unless File.exist?(topper)
+          raise ConfigError.new("hot_reload: #{topper} not found (cwd: #{Dir.pwd})")
+        end
   
         on_reload do
           reload = false
 
-          mtime = File::Stat.new(topper).mtime
-          if !@mtimes[topper]
-            @mtimes[topper] = mtime
-          elsif @mtimes[topper] < mtime
-            reload = true
-            eval RubyResolver.new(topper).code, Backend.htop
-            @mtimes[topper] = mtime
+          files = [topper]
+          begin
+            Reloader.new(topper).traverse { |file| files << file }
+          rescue
+            next false 
           end
 
-          Reloader.new(topper).traverse do |file|
-            mtime = File::Stat.new(file).mtime
+          files.each do |file|
+            mtime = begin
+              File::Stat.new(file).mtime
+            rescue
+              next
+            end
+
             if !@mtimes[file]
               @mtimes[file] = mtime
             elsif @mtimes[file] < mtime
               reload = true
+              begin
+                eval RubyResolver.new(file).code, __hokusai_reload_binding
+              rescue SyntaxError, StandardError => e
+                puts "reload failed: #{e.message}"
+                next false
+              end
 
-              eval RubyResolver.new(file).code, Backend.htop
               @mtimes[file] = mtime
             end
           end

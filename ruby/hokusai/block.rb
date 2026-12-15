@@ -87,6 +87,16 @@ module Hokusai
     # Internal: Specified provisions for this block
     attr_reader :provides
 
+    def self.inherited(sub)
+      super
+      sub.instance_variable_set(:@template, @template)
+      sub.instance_variable_set(:@build_template, @build_template)
+      sub.instance_variable_set(:@uses, @uses&.dup)
+      sub.instance_variable_set(:@styles, @styles)
+      sub.instance_variable_set(:@provides, @provides&.dup)
+      sub.instance_variable_set(:@injectables, @injectables&.dup)
+    end
+
     # Public: Provide a value to be injected into any of this block's descendants
     # 
     # name - a name that descandants can use to inject this provision (Symbol)
@@ -546,6 +556,8 @@ module Hokusai
       node.meta.commands.clear!
     end
 
+    def before_render(canvas); end
+
     # Public: Render method.  Can be overriden but must yield the canvas parameter
     #                         in order to render this blocks template
     #
@@ -555,6 +567,8 @@ module Hokusai
     def render(canvas)
       yield(canvas)
     end
+
+    def before_layout(canvas) = nil
 
     # Public: Called when window is resized.  Override to change state in response to window resize
     # 

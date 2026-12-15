@@ -63,7 +63,7 @@ module Hokusai
                   break
                 end
               else
-                primary_stack.unshift sibling_entry.with_block(entry.block)
+                primary_stack.unshift sibling_entry.with_block(entry.block, providers: sibling_entry.mount_providers.merge(entry.mount_providers))
               end
             end
 

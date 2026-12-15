@@ -12,9 +12,11 @@
 
 mrb_value mruby_hokusai_pocket_backend_run(mrb_state* mrb, mrb_value self)
 {
+  mrb_value block;
+  mrb_get_args(mrb, "o", &block);
   struct RClass* hokusai_module = mrb_module_get(mrb, "Hokusai");
   hp_backend_render_callbacks(mrb, hokusai_module);
-  hp_backend_run(mrb, hokusai_module, self);
+  hp_backend_run(mrb, hokusai_module, self, block);
 
   return mrb_nil_value();
 }
@@ -62,7 +64,7 @@ void mrb_mruby_hokusai_pocket_gem_init(mrb_state* mrb)
   load_pocket(mrb);
 
   struct RClass* hokusai_backend = mrb_class_get_under(mrb, hokusai_module, "Backend");
-  mrb_define_method(mrb, hokusai_backend, "run", mruby_hokusai_pocket_backend_run, MRB_ARGS_NONE());
+  mrb_define_method(mrb, hokusai_backend, "run", mruby_hokusai_pocket_backend_run, MRB_ARGS_REQ(1));
 }
 
 void mrb_mruby_hokusai_pocket_gem_final(mrb_state* mrb)

@@ -4,6 +4,10 @@ class Hokusai::Blocks::Panel < Hokusai::Block
     [template]
       hblock {
         :background="background"
+        :rounding="rounding"
+        :outline="outline"
+        :outline_color="outline_color"
+        :padding="padding"
         @wheel="wheel_handle"
         @click="drag_start"
         @mousemove="drag_update"
@@ -22,6 +26,7 @@ class Hokusai::Blocks::Panel < Hokusai::Block
             :background="scroll_background"
             :control_color="scroll_color"
             :control_height="scroll_control_height"
+            :control_padding="scroll_control_padding"
           }
   EOF
 
@@ -39,7 +44,13 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   computed :scroll_background, default: nil, convert: Hokusai::Color
   computed :scroll_color, default: nil, convert: Hokusai::Color
   computed :scroll_page_buffer, default: 2.0, convert: proc(&:to_f)
+  computed :scroll_control_padding, default: 2.0, convert: proc(&:to_f)
+
   computed :background, default: nil, convert: Hokusai::Color
+  computed :rounding, default: 0.0, convert: proc(&:to_f)
+  computed :outline, default: 0.0, convert: Hokusai::Outline
+  computed :outline_color, default: [0,0,0,0], convert: Hokusai::Color
+  computed :padding, default: [0.0, 0.0, 0.0, 0.0], convert: Hokusai::Padding
   computed :autoclip, default: true
   computed :autoscroll, default: true
 
@@ -49,8 +60,9 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   provide :panel_top, :panel_top
   provide :panel_control, :panel_control
   provide :panel_autoclip, :autoclip
+  provide :panel_bounds, :panel_bounds
 
-  attr_accessor :top, :panel_height, :scroll_y, :scroll_percent,
+  attr_accessor :top, :panel_height, :scroll_y, :scroll_percent, :panel_bounds,
                 :scroll_goto_y, :clipped_offset, :clipped_content_height, :display_offset
 
   def initialize(**args)
@@ -68,6 +80,26 @@ class Hokusai::Blocks::Panel < Hokusai::Block
 
   def panel_control
     self
+  end
+
+  def scroll_into_view(item_top, item_bottom)
+    span = panel_content_height - panel_height
+    return if span <= 0
+
+    # item position within the content, independent of the current scroll
+    top = item_top - panel_top + display_offset
+    bottom = item_bottom - panel_top + display_offset
+    current = offset
+
+    target =
+      if top < current then top
+      elsif bottom > current + panel_height then bottom - panel_height
+      else return
+      end
+
+    self.scroll_percent = (target / span).clamp(0.0, 1.0)
+    self.scroll_y = panel_top + scroll_percent * (panel_height - scroll_control_height)
+    self.scroll_goto_y = scroll_y 
   end
   
   def on_keypress(event)
@@ -205,8 +237,10 @@ class Hokusai::Blocks::Panel < Hokusai::Block
       self.clipped_content_height = panel_height
     else
     # if panel_height != clipped_content_height || clipped_content_height.zero? || (height > clipped_content_height || height > 0)
-      self.clipped_content_height = height
+      self.clipped_content_height = height + padding.height
     end
+
+    emit("height_updated", clipped_content_height)
   end
 
   def offset
@@ -250,6 +284,7 @@ class Hokusai::Blocks::Panel < Hokusai::Block
   def render(canvas)
     self.top ||= canvas.y
     self.panel_height = canvas.height
+    self.panel_bounds = [canvas.y, canvas.y + canvas.height]
 
     target = offset
     self.display_offset += (target - display_offset) * 0.5

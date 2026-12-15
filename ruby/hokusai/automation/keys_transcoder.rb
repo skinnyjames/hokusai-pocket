@@ -1,4 +1,5 @@
 module Hokusai::Automation
+  # Public: Module for serializing & deserializing keypresses
   module KeysTranscoder
     KEYS = {
       shift: "\ue008",
@@ -72,12 +73,22 @@ module Hokusai::Automation
 
     REVERSE_KEYS = KEYS.invert
 
+    # Internal: Accessor for key codepoint
+    #
+    # key - a symbol representation of key
+    #
+    # Returns a codepoint
     def self.[](key)
       return KEYS[key] if KEYS[key]
 
       raise Hokusai::Automation::Error.new("Unsupported key: #{key}")
     end
 
+    # Internal: Decodes a string of codepoints to key symbols
+    #
+    # str - codepoints to decode
+    #
+    # Returns Array(Symbol | Array(Symbol))
     def self.decode(str)
       parts = str.split("")
       keys = []
@@ -101,6 +112,11 @@ module Hokusai::Automation
       keys
     end
 
+    # Internal: Encodes keys to codepoints
+    #
+    # keys - Array(Symbol | Array(Symbol))
+    #
+    # Returns string
     def self.encode(keys)
       keys.map { |key| encode_key(key) }.join("")
     end

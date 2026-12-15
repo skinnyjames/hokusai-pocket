@@ -1,20 +1,36 @@
-require "logger"
 require_relative "./keys_transcoder"
 
 module Hokusai::Automation
   class Error < StandardError; end
+  
+  # Public: A small log api for debugging automation
+  module Log
+    LEVELS = { "debug" => 0, "info" => 1, "warn" => 2, "error" => 3 }
 
-  Log = Logger.new($stdout)
+    def self.level
+      @level ||= LEVELS[ENV["LOG_LEVEL"].to_s] || 4
+    end
 
-  case ENV["LOG_LEVEL"]
-  when "debug"
-    Log.level = Logger::DEBUG
-  when "info"
-    Log.level = Logger::INFO
-  when "warn"
-    Log.level = Logger::WARN
-  when "error"
-    Log.level = Logger::ERROR
+    def self.debug(&block) = write(0, "DEBUG", &block)
+    def self.info(&block)  = write(1, "INFO", &block)
+    def self.warn(&block)  = write(2, "WARN", &block)
+    def self.error(&block) = write(3, "ERROR", &block)
+
+    def self.write(severity, label)
+      if severity >= level
+        message = "[automation #{label}] #{yield}" 
+        case label
+        when "DEBUG"
+          puts message.green
+        when "INFO"
+          puts message.blue
+        when "WARN"
+          puts message.yellow
+        when "ERROR"
+          puts message.red
+        end
+      end
+    end
   end
 
   CODE_TO_HML_KEY = {

@@ -1,7 +1,6 @@
 module Hokusai::Automation
-  # A queue of `DriverCommand`
-  # 
-  # The queue is processed async on each iteration of the event loop
+  # Internal: A queue of DriverCommands
+  #           The queue is processed async on each iteration of the event loop
   class DriverCommandQueue
     attr_accessor :commands
 
@@ -9,6 +8,11 @@ module Hokusai::Automation
       @commands = []
     end
 
+    # Internal: Process any completed commands and add results to provided hashmap
+    #
+    # results - a hashmap to set results to
+    #
+    # Returns nothing
     def completed(results)
       if command = commands[0]
         # command was added in the middle of a render cycle, don't complete it.
@@ -24,14 +28,17 @@ module Hokusai::Automation
         end
 
         if command.done?
-          
           commands.shift
         end
       end
     end
 
-    # Processes any availabe commands in the queue
-    # 
+    # Internal: Processes any availabe commands in the queue
+    #
+    # blocks - An array/tuple of [block, parent]
+    # canvas - a Hokusai::Canvas
+    # input - a Hokusai::Input
+    #
     # Returns a Tuple containing the command and it's wrapped return value
     def process(blocks, canvas, input)
       return nil if commands.empty?

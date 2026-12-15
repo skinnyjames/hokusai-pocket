@@ -47,7 +47,6 @@ module Hokusai
         @last_width = 0.0
 
         if selection
-          p ["resize"]
           selection.cursor = nil
         end
       end

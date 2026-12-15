@@ -17,6 +17,12 @@ Renders all children vertically
 `
 * `computed :reverse, default: false
 `
+* `computed :justify, default: nil, convert: proc(&:to_sym)
+`
+* `computed :align, default: nil, convert: proc(&:to_sym)
+`
+* `computed :gap, default: nil, convert: proc(&:to_f)
+`
 
 
 

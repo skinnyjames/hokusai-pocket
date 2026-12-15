@@ -720,6 +720,7 @@ spec("hokusai-pocket") do |config|
               conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
               conf.gem github: "skinnyjames/mruby-bin-barista", branch: "main"
               conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
+              conf.gem github: "Asmod4n/mruby-libdeflate", branch: "main"
               conf.gem core: "mruby-regexp"
 
               #{gem_config}
@@ -735,6 +736,7 @@ spec("hokusai-pocket") do |config|
                 conf.gem github: "skinnyjames-mruby/mruby-dir-glob", canonical: true
                 conf.gem github: "skinnyjames/mruby-bin-barista", branch: "main"
                 conf.gem github: "Asmod4n/mruby-cbor", branch: "main"
+                conf.gem github: "Asmod4n/mruby-libdeflate", branch: "main"
                 conf.gem core: "mruby-regexp"
 
                 #{gem_config}
@@ -912,7 +914,7 @@ spec("hokusai-pocket") do |config|
       end
       
       ruby do
-        gcc("-O3 -Wall -g -O0 #{defs} #{includes(args)} -I. -c #{sources}", chdir: "vendor/hokusai-pocket")
+        gcc("-O3 -Wall #{ENV["CFLAGS"]} -g -O0 #{defs} #{includes(args)} -I. -c #{sources}", chdir: "vendor/hokusai-pocket")
           .forward_output(&on_output)
           .execute
         ar("r libhokusai.a #{objs}", chdir: "vendor/hokusai-pocket")
@@ -1002,7 +1004,7 @@ spec("hokusai-pocket") do |config|
         end
       end
 
-      gcc("-Wall #{ENV["CFLAGS"]} -g -O0 #{includes(args)} -I. -o ../../bin/hokusai-pocket hokusai-pocket.c -L. #{links(args)} #{ENV["LDFLAGS"]} #{frameworks(args)}", chdir: "vendor/cli")
+      gcc("-Wall #{ENV["CFLAGS"]}  -g -O0 #{includes(args)} -I. -o ../../bin/hokusai-pocket hokusai-pocket.c -L. #{links(args)} #{ENV["LDFLAGS"]} #{frameworks(args)}", chdir: "vendor/cli")
     end
   end
 
@@ -1083,6 +1085,10 @@ spec("hokusai-pocket") do |config|
         code = ruby_file(out)
 
         begin
+          if File.exist?("Pocketfile")
+            Hokusai::Deps::Loader.from("Pocketfile")
+          end
+
           eval code, top
         rescue => e
           lines = code.split("\n")
@@ -1169,6 +1175,41 @@ spec("hokusai-pocket") do |config|
 
       gcc("-O2 -Wall #{ENV["CFLAGS"]} -g #{includes(args)} -I. -o ../../dist/#{outfile}/#{outfile} #{outfile}.c -L. #{links(args)} #{ENV["LDFLAGS"]} #{frameworks(args)}", chdir: "vendor/build")
       command("cp -Rf #{assets} dist/#{outfile}/#{assets}") unless assets.nil?
+    end
+  end
+
+  task "install" do |args|
+    def build
+      ruby do
+        manifest_path = args[:manifest] || "Pocketfile"
+        workers = args[:workers] || 3
+        manifest = Hokusai::Deps::Manifest.new(manifest_path)
+        orchestrator = Hokusai::Deps::Orchestrator.new(manifest.registry, workers: workers)
+
+        orchestrator.on_run_start do
+          puts "#{name} run started"
+        end
+
+        orchestrator.on_task_start do |task|
+          puts "#{name}::#{task} started"
+        end
+
+        orchestrator.on_task_failed do |task, ex|
+          puts "#{name}::#{task} failed #{ex}".red
+        end
+
+        orchestrator.on_task_succeed do |task|
+          puts "#{name}::#{task} succeeded!".green
+        end
+
+        orchestrator.on_unblocked do |unblock|
+          if ENV["LOG_LEVEL"] == "debug"
+            puts unblock.to_s
+          end
+        end
+
+        orchestrator.execute
+      end
     end
   end
 

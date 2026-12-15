@@ -58,7 +58,7 @@ enum HP_TOUCH_EXTENSIONS
   HP_TOUCH_RELEASED = 1024
 };
 
-int hp_backend_run(mrb_state* mrb, struct RClass* hokusai_module, mrb_value backend);
+int hp_backend_run(mrb_state* mrb, struct RClass* hokusai_module, mrb_value backend, mrb_value block);
 int hp_backend_run_str(mrb_state* mrb, char* code);
 int hp_backend_run_irep(mrb_state* mrb, uint8_t* code);
 void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module);

@@ -19,7 +19,17 @@ Renders block inside a scrollable panel (slotted)
 `
 * `computed :scroll_page_buffer, default: 2.0, convert: proc(&:to_f)
 `
+* `computed :scroll_control_padding, default: 2.0, convert: proc(&:to_f)
+`
 * `computed :background, default: nil, convert: Hokusai::Color
+`
+* `computed :rounding, default: 0.0, convert: proc(&:to_f)
+`
+* `computed :outline, default: 0.0, convert: Hokusai::Outline
+`
+* `computed :outline_color, default: [0,0,0,0], convert: Hokusai::Color
+`
+* `computed :padding, default: [0.0, 0.0, 0.0, 0.0], convert: Hokusai::Padding
 `
 * `computed :autoclip, default: true
 `
@@ -30,6 +40,7 @@ Renders block inside a scrollable panel (slotted)
 
 ### Emits
 
+* `emit("height_updated", clipped_content_height)`
 * `emit("scroll", y, percent: percent)`
 
 

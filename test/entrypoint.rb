@@ -16,9 +16,9 @@ module Hokusai
   class Test
     include Hypothesis
     include Matchers
+    include Hokusai::Automation::Testing
   end
 end
-
 
 def get_block_by_type(block, type)
   return block if (block.node.ast.type == type) || (block.node.portal&.ast&.has_if_condition? && block.node.portal&.ast&.type == type)
@@ -46,6 +46,7 @@ def get_blocks_by_type(block, type, results = [])
   results
 end
 
+require_relative "../ruby/hokusai"
 require_relative "./ast"
 require_relative "./ast_builder"
 require_relative "./diff"

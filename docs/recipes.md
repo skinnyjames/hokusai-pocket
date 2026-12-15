@@ -204,3 +204,73 @@ class Foo < Hokusai::Block
   end
 end
 ```
+
+## Writing E2E tests
+
+`hokusai-pocket` has a [test runner](https://github.com/skinnyjames/mruby-bin-theorem) embedded in it.  There is initial support for e2e tests.
+
+The [Hokusai::Automation::Testing](/api/Hokusai/Automation/Testing) module can be mixed into your test classes to expose a method that will spin up your app and allow you to make requests against it. 
+
+Example
+
+```ruby
+# counter_test.rb
+class CounterTest
+  include Theorem::Hypothesis
+  include Hokusai::Automation::Testing
+
+  let(:counter) do
+    klass = Class.new(Hokusai::Block) do
+      template <<-EOF
+      [template]
+        vblock
+          text#count { :content="count.to_s" }
+        hblock
+          vblock#inc {@click="increment"}
+            empty
+          vblock#dec {@click="decrement"}
+            empty
+      EOF
+
+      uses(
+        vblock: Hokusai::Blocks::Vblock,
+        hblock: Hokusai::Blocks::Hblock,
+        empty: Hokusai::Blocks::Empty,
+        text: Hokusai::Blocks::Text,
+      )
+      
+      attr_accessor :count
+      def initialize(**args)
+        @count = 0
+        super
+      end
+
+      def increment(e) = self.count += 1
+      def decrement(e) = self.count -= 1
+    end
+    
+    klass
+  end
+
+  test "tests client" do
+    with_app(counter, width: 500, height: 500) do |client, counter|
+      client.block("#inc") do |block|
+        4.times do
+          block.click
+        end
+      end
+      
+      # check the component state directly
+      expect(counter.count).to eql(4)
+      # check the text component prop
+      expect(client.block("#count").prop("content")).to eql("4")
+    end
+  end
+end
+
+CounterTest.run!.each do |complete|
+  puts "#{complete.full_name} > #{complete.failed? ? "failed" : "passed"}"
+end
+```
+
+`hokusai-pocket run:target=counter_test.rb` # => _CounterTest tests client > passed_

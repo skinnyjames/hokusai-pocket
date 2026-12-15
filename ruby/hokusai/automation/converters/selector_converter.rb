@@ -2,7 +2,13 @@ require_relative "../selector"
 
 module Hokusai::Automation
   module Converters
+    # Internal: parses a selector string into a Hokusai::Automation::Selector
     module SelectorConverter
+      # Internal: Parse the selector string
+      #
+      # selector - string
+      #
+      # Returns Hokusai::Automation::Selector
       def self.parse_selectors(selector)
         final = []
         scanner = StringScanner.new(selector)
@@ -40,17 +46,19 @@ module Hokusai::Automation
       private
 
       def self.scan_id(scanner)
-        scanner.scan(/\#([A-Za-z0-9-_]+)/)
-        scanner[1]
+        return if scanner.eos?
+        scanner.scan(/^\#([A-Za-z0-9-_]+)/)
+        scanner&.[](1)
       end
 
       def self.scan_classes(scanner)
-        scanner.scan(/((\.[A-Za-z0-9-_]+)+)/)
-        scanner[1]&.[](1..-1)&.split(".")
+        return if scanner.eos?
+        scanner.scan(/(^(\.[A-Za-z0-9-_]+)+)/)
+        scanner&.[](1)&.[](1..-1)&.split(".")
       end
 
       def self.scan_node(scanner)
-        scanner.scan(/[A-Za-z0-9-_]+/)
+        scanner.scan(/^[A-Za-z0-9-_]+/)
       end
 
       def self.scan_space(scanner)
