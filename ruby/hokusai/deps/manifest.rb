@@ -51,7 +51,7 @@ module Hokusai
             @dependencies = []
           end
 
-          def remote(url: nil, github: nil, path: nil, sha: nil, tag: nil, branch: nil)
+          def remote(url: nil, github: nil, path: nil, sha: nil, tag: nil, branch: "main")
             if !github.nil? then source = Sources::GitHub.new(github, sha: sha, tag: tag, branch: branch)
             elsif !url.nil? then source = Sources::Remote.new(url)
             else
@@ -121,7 +121,7 @@ module Hokusai
       # 
       # path - the path to this module's manifest relative to the project root
       # from - the dependent source for this module
-      def initialize(path = "Pocketfile", from: nil, registry: nil, lock: nil)
+      def initialize(path = "Pocketfile", from: nil, registry: nil)
         @path = path
         @from = from
         @registry = registry || Hokusai::Deps::Registry.new
@@ -192,7 +192,7 @@ module Hokusai
       end
 
       def key
-        from&.hash || "root".hash
+        from&.key || "root"
       end
 
       def parse
@@ -205,7 +205,7 @@ module Hokusai
         if (imports&.dependencies&.size || 0) > 0
           @deps ||= imports&.dependencies&.map do |source|
             manifest_location = File.join(DOWNLOAD_PATH, source.dir_name, "Pocketfile")
-            registry[source.key] || Manifest.new(manifest_location, from: source, registry: registry, lock: lock)
+            registry[source.key] || Manifest.new(manifest_location, from: source, registry: registry)
           end
         else
           []
@@ -266,6 +266,10 @@ module Hokusai
                 # strip the generated path
                 file_path = entry.name.split(File::SEPARATOR)
                 file_path.shift
+
+                if entry.full_name.start_with?(File::SEPARATOR) || file_path.include?("..")
+                  raise Microtar::SecureRelativePathError.new(entry.full_name)
+                end
 
                 if entry.directory? then ensure_dir(*path, *file_path)
                 elsif entry.file? 

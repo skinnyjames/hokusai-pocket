@@ -42,7 +42,7 @@ module Hokusai
           @slug = slug
           @sha = sha
           @tag = tag
-          @branch = "main"
+          @branch = branch
         end
 
         def ref

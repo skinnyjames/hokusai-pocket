@@ -49,51 +49,51 @@ module Hokusai
       end
 
       # given `barista cli raylib:ok=true`
-      def filter(names, lock = {})
-        lookup = to_groups
-        results = []
+      # def filter(names, lock = {})
+      #   lookup = to_groups
+      #   results = []
 
-        reduced = names.reduce do |first, second|
-          if dag.upstreams(first).include?(second)
-            first
-          else dag.upstreams(second).include?(first)
-            second
-          end
-        end
+      #   reduced = names.reduce do |first, second|
+      #     if dag.upstreams(first).include?(second)
+      #       first
+      #     else dag.upstreams(second).include?(first)
+      #       second
+      #     end
+      #   end
 
-        results << lookup[reduced]
+      #   results << lookup[reduced]
 
-        stack = names.clone
+      #   stack = names.clone
 
-        while name = stack.shift
-          manifest = lookup[name]
-          active = false
-          intern = []
+      #   while name = stack.shift
+      #     manifest = lookup[name]
+      #     active = false
+      #     intern = []
 
-          manifest.dependencies.each do |dep|
-            missing = dep.missing(lock.dig(manifest.key, dep.key) || {})
-            isactive = dep.active(lock.dig(manifest.key, dep.key) || {})
+      #     manifest.dependencies.each do |dep|
+      #       missing = dep.missing(lock.dig(manifest.key, dep.key) || {})
+      #       isactive = dep.active(lock.dig(manifest.key, dep.key) || {})
 
-            if missing || isactive && !lock.dig(manifest.key, dep.key).nil?
-              active = true
-            end
+      #       if missing || isactive && !lock.dig(manifest.key, dep.key).nil?
+      #         active = true
+      #       end
 
-            if isactive
-              intern << lookup[dep.key]
-            end
+      #       if isactive
+      #         intern << lookup[dep.key]
+      #       end
 
-            stack.unshift dep.key
-          end
+      #       stack.unshift dep.key
+      #     end
 
-          if active
-            results << manifest
-          end
+      #     if active
+      #       results << manifest
+      #     end
 
-          results.concat(intern)
-        end
+      #     results.concat(intern)
+      #   end
 
-        results.map(&:name).uniq
-      end
+      #   results.map(&:name).uniq
+      # end
 
       def upstreams(manifest)
         lookup = to_groups
@@ -106,7 +106,7 @@ module Hokusai
       def dependents(manifest)
         lookup = to_groups
         manifests.reduce([]) do |memo, imanifest|
-          if imanifest.dependencies.map(&:hash).include?(manifest.key)
+          if imanifest.dependencies.map(&:key).include?(manifest.key)
             memo << lookup[imanifest.key]
           end
 

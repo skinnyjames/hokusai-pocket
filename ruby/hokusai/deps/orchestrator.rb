@@ -37,18 +37,16 @@ module Hokusai
     end
 
     class Orchestrator
-      attr_reader :registry, :workers, :filter, :locked
+      attr_reader :registry, :workers
       attr_reader  :building, :built
       attr_accessor :unblocker_fiber
 
       attr_accessor :on_run_start_cb, :on_run_finished_cb, :on_task_start_cb, 
                     :on_task_succeed_cb, :on_task_failed_cb, :on_task_finished_cb, :on_unblocked_cb
 
-      def initialize(registry, workers: 1, filter: [], locked: {})
+      def initialize(registry, workers: 1)
         @registry = registry.invert
         @workers = workers
-        @filter = filter.empty? ? [] : filter
-        @locked = locked
 
         @building = []
         @built = []
@@ -57,7 +55,7 @@ module Hokusai
       end
 
       def build_list
-         !filter.empty? ? registry.filter(filter, locked) : registry.dag.nodes
+        registry.dag.nodes
       end
 
       [:on_run_start, :on_run_finished, :on_task_start, :on_task_succeed, :on_task_failed, :on_task_finished, :on_unblocked].each do |sym|
