@@ -31,13 +31,23 @@ end
 *  _block_ - a callback to configure the application
 
 
-## #initialize(app, config) <Badge type="warning" text="internal" />
+## .on_dependency_assets <Badge type="warning" text="internal" />
+
+<p>Hook for Hokusai::Deps::Loader to register assets</p>
+<p># block - a callback to register assets</p>
+
+
+## .load_dependency_assets <Badge type="warning" text="internal" />
+
+<p>Called from C layer to register assets</p>
+
+
+## #initialize(&block) <Badge type="warning" text="internal" />
 
 <p>constructor for Backend</p>
 
 #### Arguments
 
-*  _app_ - a Hokusai::Block.class
-*  _config_ - a Hokusai::Backend::Config
+*  _block_ - a callback that yields [Backend::Config](/api/Hokusai/Backend/Config)
 
 

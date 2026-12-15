@@ -602,3 +602,106 @@ end
 ```
 
 
+## #initialize(uuid, client) <Badge type="info" text="public" />
+
+<p>Initializer</p>
+
+#### Arguments
+
+*  _uuid_ - the unique id of the located Hokusai::Node
+*  _client_ - the calling Hokusai::Automation::Client
+
+
+## #click <Badge type="info" text="public" />
+
+<p>Sends a left click command to this block</p>
+
+### Returns
+
+Returns nothing
+
+
+## #mouseup <Badge type="info" text="public" />
+
+<p>Sends a left mouseup command to this block</p>
+
+### Returns
+
+Returns nothing
+
+
+## #prop(name) <Badge type="info" text="public" />
+
+<p>Fetches a prop for this block by name</p>
+
+#### Arguments
+
+*  _name_ - the name of the prop
+
+### Returns
+
+Returns the prop value, if one exists
+
+
+## #invoke(name) <Badge type="info" text="public" />
+
+<p>Invokes a method on this block</p>
+
+#### Arguments
+
+*  _name_ - the method to invoke
+
+### Returns
+
+Returns the return value of the method
+
+
+## #hover <Badge type="info" text="public" />
+
+<p>Hover over this block</p>
+
+### Returns
+
+Returns nothing
+
+
+## #drag_to(x, y) <Badge type="info" text="public" />
+
+<p>Drag this block to a new place</p>
+
+#### Arguments
+
+*  _x_ - target x coordinate (float)
+*  _y_ - target y coordinate (float)
+
+### Returns
+
+Returns nothing
+
+
+## #send_keys(keys) <Badge type="info" text="public" />
+
+<p>Sends a string or array of keys to this block</p>
+
+#### Arguments
+
+*  _keys_ - String | Array(Symbol | String)
+
+### Returns
+
+Returns nothing
+
+
+## #scroll(to) <Badge type="info" text="public" />
+
+<p>Scrolls to y coordinate</p>
+
+#### Arguments
+
+*  _to_ - a y coordinate
+
+### Returns
+
+Returns nothing
+
+

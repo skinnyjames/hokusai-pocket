@@ -26,7 +26,7 @@ Hokusai::Color.convert([255,0,0,100])
 ### Examples
 
 ```ruby
-Hokuasi::Color.convert("22,22,22,22")
+Hokusai::Color.convert("22,22,22,22")
 # Hokusai::Padding(@red = 22, @green = 22, @blue = 22, @alpha = 22)
 ```
 

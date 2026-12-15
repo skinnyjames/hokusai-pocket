@@ -37,7 +37,6 @@ module Docs
       from_vertex = vertices[from]
       to_vertex = vertices[to]
 
-      p [from, to]
       return if to_vertex.incoming[from]
 
       Graph::Visitor.visit(vertex: from_vertex, callback: ensure_non_cylical(to))

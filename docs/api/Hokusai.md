@@ -10,6 +10,11 @@ layout: doc
 <p>during cross platform publishing</p>
 
 
+## .deps <Badge type="info" text="public" />
+
+<p>Access the dependency registry</p>
+
+
 ## .fonts <Badge type="info" text="public" />
 
 <p>Access the font registry</p>

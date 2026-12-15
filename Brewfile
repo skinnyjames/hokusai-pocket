@@ -914,7 +914,7 @@ spec("hokusai-pocket") do |config|
       end
       
       ruby do
-        gcc("-O3 -Wall -g -O0 #{defs} #{includes(args)} -I. -c #{sources}", chdir: "vendor/hokusai-pocket")
+        gcc("-O3 -Wall #{ENV["CFLAGS"]} -g -O0 #{defs} #{includes(args)} -I. -c #{sources}", chdir: "vendor/hokusai-pocket")
           .forward_output(&on_output)
           .execute
         ar("r libhokusai.a #{objs}", chdir: "vendor/hokusai-pocket")
@@ -1004,7 +1004,7 @@ spec("hokusai-pocket") do |config|
         end
       end
 
-      gcc("-Wall #{ENV["CFLAGS"]} -g -O0 #{includes(args)} -I. -o ../../bin/hokusai-pocket hokusai-pocket.c -L. #{links(args)} #{ENV["LDFLAGS"]} #{frameworks(args)}", chdir: "vendor/cli")
+      gcc("-Wall #{ENV["CFLAGS"]}  -g -O0 #{includes(args)} -I. -o ../../bin/hokusai-pocket hokusai-pocket.c -L. #{links(args)} #{ENV["LDFLAGS"]} #{frameworks(args)}", chdir: "vendor/cli")
     end
   end
 
@@ -1183,9 +1183,8 @@ spec("hokusai-pocket") do |config|
       ruby do
         manifest_path = args[:manifest] || "Pocketfile"
         workers = args[:workers] || 3
-        locked = File.exist?("hokusai.lock") ? JSON.parse(File.read("hokusai.lock")) : {}
-        manifest = Hokusai::Deps::Manifest.new(manifest_path, lock: locked)
-        orchestrator = Hokusai::Deps::Orchestrator.new(manifest.registry, workers: workers, locked: locked)
+        manifest = Hokusai::Deps::Manifest.new(manifest_path)
+        orchestrator = Hokusai::Deps::Orchestrator.new(manifest.registry, workers: workers)
 
         orchestrator.on_run_start do
           puts "#{name} run started"
@@ -1201,27 +1200,6 @@ spec("hokusai-pocket") do |config|
 
         orchestrator.on_task_succeed do |task|
           puts "#{name}::#{task} succeeded!".green
-
-          # registry.dependents(task).each do |dependent|
-          #   dep = dependent.dependencies.find { |d| d.name == task }
-          #   lock = {}
-          #   dep.write(lock)
-          #   locked[dependent.name] ||= {}
-          #   locked[dependent.name][dep.name] = lock
-          # end
-
-          # registry[task].dependencies.each do |dependency|
-          #   lock = {}
-          #   dependency.write(lock)
-          #   locked[task] ||= {}
-          #   locked[task][dependency.name] = lock
-          # end
-
-          # ::File.open("hokusai.lock", "w") { |io| io << locked.to_json }
-        end
-
-        orchestrator.on_run_finished do
-          # ::File.open("hokusai.lock", "w") { |io| io << locked.to_json }
         end
 
         orchestrator.on_unblocked do |unblock|

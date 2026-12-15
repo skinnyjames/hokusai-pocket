@@ -49,7 +49,7 @@ Returns Float
 ### Examples
 
 ```ruby
-Hokuasi::Padding.convert("22,22,22,22")
+Hokusai::Padding.convert("22,22,22,22")
 # Hokusai::Padding(@top = 22, @right = 22, @bottom = 22, @left = 22)
 ```
 

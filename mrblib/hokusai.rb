@@ -128,7 +128,7 @@ module Hokusai
     #
     # Examples
     #
-    #   Hokuasi::Outline.convert("1.0,0.0,1.0,0.0")
+    #   Hokusai::Outline.convert("1.0,0.0,1.0,0.0")
     #   # Hokusai::Outline(@top = 1.0, @right = 0.0, @bottom = 1.0, @left = 0.0)
     #
     # Returns Hokusai::Outline
@@ -210,7 +210,7 @@ module Hokusai
     #
     # Examples
     #
-    #   Hokuasi::Padding.convert("22,22,22,22")
+    #   Hokusai::Padding.convert("22,22,22,22")
     #   # Hokusai::Padding(@top = 22, @right = 22, @bottom = 22, @left = 22)
     #
     # Returns Hokusai::Padding
@@ -379,7 +379,7 @@ module Hokusai
     #
     # Examples
     #
-    #   Hokuasi::Color.convert("22,22,22,22")
+    #   Hokusai::Color.convert("22,22,22,22")
     #   # Hokusai::Padding(@red = 22, @green = 22, @blue = 22, @alpha = 22)
     #
     # Returns Hokusai::Padding
@@ -5022,11 +5022,12 @@ module Hokusai
   #           Used by the C/MRuby backend
   class Painter
     attr_reader :root, :input, :before_render, :after_render,
-                :events
+                :events, :driver
 
-    def initialize(root, input)
+    def initialize(root, input, automation_driver = nil)
       state = CursorState.new
 
+      @driver = automation_driver
       @root = root
       @input = input
       @events = {
@@ -5043,6 +5044,12 @@ module Hokusai
       }
 
       add_touch_events(events, input, state) unless input.touch.nil?
+
+      if automation_driver
+        on_before_render do |blocks, canvas, input|
+          automation_driver.process(blocks, canvas, input)
+        end
+      end
     end
 
     def add_touch_events(events, input, state)
@@ -6964,6 +6971,11 @@ HP_FLAG_BORDERLESS_WINDOWED_MODE = 32768 # Set to run program in borderless wind
 HP_FLAG_MSAA_4X_HINT = 32                # Set to try enabling MSAA 4X
 HP_FLAG_INTERLACED_HINT = 65536          # Set to try enabling interlaced video format (for V3D)
 
+def __hokusai_reload_binding
+  Hokusai::Backend.instance_variable_set(:@running, true)
+  binding
+end
+
 module Hokusai
   # A class for traversing a hokusai-pocket project
   # Yields every file that's required (depth-first)
@@ -7005,22 +7017,18 @@ module Hokusai
   #   end
   # end
   class Backend
-    def self.htop  
-      @running = true
-      binding
-    end
-
     # Public: Run a hokusai-pocket app.  Blocking until app is exited.
     #
     # klass - a Hokusai::Block.class
     # block - a callback to configure the application
     def self.run(klass, &block)
       return if @running
-      config = Backend::Config.new
-      block.call config
 
-      obj = new(klass, config)
-      obj.run
+      backend = new do |config|
+        block.call(config)
+      end
+
+      backend.run(klass.mount)
     end
 
     # Internal: Hook for Hokusai::Deps::Loader to register assets
@@ -7030,19 +7038,20 @@ module Hokusai
       @on_dependency_assets = block
     end
 
+    # Internal: Called from C layer to register assets
     def self.load_dependency_assets
-      @on_dependency_assets.call
+      @on_dependency_assets&.call
     end
 
     attr_reader :app, :config
 
     # Internal: constructor for Backend
     # 
-    # app - a Hokusai::Block.class
-    # config - a Hokusai::Backend::Config
-    def initialize(app, config)
-      @app = app
-      @config = config
+    # block - a callback that yields [Backend::Config](/api/Hokusai/Backend/Config)
+    def initialize
+      @config = Backend::Config.new
+      
+      yield @config
     end
 
     # Public: Configure the properties of a hokusai pocket app
@@ -7175,8 +7184,6 @@ module Hokusai
         @automation_driver = nil
         @background = Hokusai::Color.new(255, 255, 255)
         @after_load_cb = nil
-        @host = "127.0.0.1"
-        @port = 4333
         @automated = false
         @on_reload_proc = nil
         @event_waiting = true
@@ -7225,18 +7232,37 @@ module Hokusai
         @voice_accessibility_hot_key_type || :toggle
       end
 
-      # Internal: Not implemented
       def start_automation_driver
-        raise ConfigError.new("Need a Hokusai::Driver in order to automate") if automation_driver.nil?
-
-        automation_driver.serve(host, port)
+        automation_driver.serve
       end
 
-      # Internal: Not implemented
-      def automate(host, port)
-        self.host = host
-        self.port = port
-        self.automated = true
+      # Public: Automate this application using (automation_driver)
+      #
+      # automation_driver - a [Hokusai::Automation::Driver](/api/Hokusai/Automation/Driver) configured with a compatible transport.
+      #                       see [Hokusai::Automation::TCPServer](/api/Hokusai/Automation/TCPServer)
+      #
+      # Examples
+      #
+      #   server = Hokusai::Automation::TCPServer.new("127.0.0.1", 4666)
+      #   driver = Hokusai::Automation::Driver.new(server)
+      #   #
+      #   Hokusai::Backend.run(App) do |config|
+      #     config.automate(driver)
+      #   end
+      #   #
+      #   # in a another process, for example
+      #   transport = Hokusai::Automation::TCPClient.new("127.0.0.1", 4666)
+      #   client = Hokusai::Automation::Client.new(transport)
+      #   #
+      #   client.block("#button", &:click)
+      #   p client.block("#page").prop("content") # => "Clicked!"
+      #
+      def automate(automation_driver)
+        if driver = automation_driver
+          self.event_waiting = false
+          self.automated = true
+          self.automation_driver = driver
+        end
       end
 
       # Public: Called after the OpenGL context is established.
@@ -7265,28 +7291,40 @@ module Hokusai
       # Returns nothing.
       def hot_reload=(entrypoint)
         @mtimes = {}
-        topper = entrypoint
+        topper = File.expand_path(entrypoint)
+
+        unless File.exist?(topper)
+          raise ConfigError.new("hot_reload: #{topper} not found (cwd: #{Dir.pwd})")
+        end
   
         on_reload do
           reload = false
 
-          mtime = File::Stat.new(topper).mtime
-          if !@mtimes[topper]
-            @mtimes[topper] = mtime
-          elsif @mtimes[topper] < mtime
-            reload = true
-            eval RubyResolver.new(topper).code, Backend.htop
-            @mtimes[topper] = mtime
+          files = [topper]
+          begin
+            Reloader.new(topper).traverse { |file| files << file }
+          rescue
+            next false 
           end
 
-          Reloader.new(topper).traverse do |file|
-            mtime = File::Stat.new(file).mtime
+          files.each do |file|
+            mtime = begin
+              File::Stat.new(file).mtime
+            rescue
+              next
+            end
+
             if !@mtimes[file]
               @mtimes[file] = mtime
             elsif @mtimes[file] < mtime
               reload = true
+              begin
+                eval RubyResolver.new(file).code, __hokusai_reload_binding
+              rescue SyntaxError, StandardError => e
+                puts "reload failed: #{e.message}"
+                next false
+              end
 
-              eval RubyResolver.new(file).code, Backend.htop
               @mtimes[file] = mtime
             end
           end
@@ -11839,12 +11877,14 @@ class Hokusai::Blocks::Dropdown < Hokusai::Block
 end
 
 module Hokusai
+  # Public: Contains all logic in fetching, loading, and managing remote dependencies
   module Deps; end
 end
 
 module Hokusai
   module Deps
     module Sources
+      # Internal: Base source class
       class Source
         def matches?(source)
           hash == source.hash
@@ -11859,12 +11899,12 @@ module Hokusai
         end
       end
 
+      # Internal: A remote source that resolves to a .tar.gz with a Hokusai export
       class Remote < Source
         attr_reader :url, :sha
       
-        def initialize(url, sha: nil)
+        def initialize(url)
           @url = url
-          @sha = sha
         end
 
         def fetch(receiver = self, &block)
@@ -11877,6 +11917,7 @@ module Hokusai
         end
       end
 
+      # Internal: A GitHub source
       class GitHub < Source
         attr_reader :slug, :sha, :tag, :branch
 
@@ -11884,12 +11925,16 @@ module Hokusai
           @slug = slug
           @sha = sha
           @tag = tag
-          @branch = "main"
+          @branch = branch
+        end
+
+        def ref
+          sha || tag || branch
         end
 
         def fetch(receiver = self, &block)
           req = Hokusai::Request.init(receiver, "https://github.com")
-          req.execute("/#{slug}/tarball/#{@branch}", {method: "GET"}, &block)
+          req.execute("/#{slug}/tarball/#{ref}", {method: "GET"}, &block)
         end
 
         def key
@@ -11902,6 +11947,7 @@ end
 
 module Hokusai
   module Deps
+    # Internal: Tracks manifests in a Graph
     class Registry
       attr_reader :manifests, :inverted
 
@@ -11950,51 +11996,51 @@ module Hokusai
       end
 
       # given `barista cli raylib:ok=true`
-      def filter(names, lock = {})
-        lookup = to_groups
-        results = []
+      # def filter(names, lock = {})
+      #   lookup = to_groups
+      #   results = []
 
-        reduced = names.reduce do |first, second|
-          if dag.upstreams(first).include?(second)
-            first
-          else dag.upstreams(second).include?(first)
-            second
-          end
-        end
+      #   reduced = names.reduce do |first, second|
+      #     if dag.upstreams(first).include?(second)
+      #       first
+      #     else dag.upstreams(second).include?(first)
+      #       second
+      #     end
+      #   end
 
-        results << lookup[reduced]
+      #   results << lookup[reduced]
 
-        stack = names.clone
+      #   stack = names.clone
 
-        while name = stack.shift
-          manifest = lookup[name]
-          active = false
-          intern = []
+      #   while name = stack.shift
+      #     manifest = lookup[name]
+      #     active = false
+      #     intern = []
 
-          manifest.dependencies.each do |dep|
-            missing = dep.missing(lock.dig(manifest.key, dep.key) || {})
-            isactive = dep.active(lock.dig(manifest.key, dep.key) || {})
+      #     manifest.dependencies.each do |dep|
+      #       missing = dep.missing(lock.dig(manifest.key, dep.key) || {})
+      #       isactive = dep.active(lock.dig(manifest.key, dep.key) || {})
 
-            if missing || isactive && !lock.dig(manifest.key, dep.key).nil?
-              active = true
-            end
+      #       if missing || isactive && !lock.dig(manifest.key, dep.key).nil?
+      #         active = true
+      #       end
 
-            if isactive
-              intern << lookup[dep.key]
-            end
+      #       if isactive
+      #         intern << lookup[dep.key]
+      #       end
 
-            stack.unshift dep.key
-          end
+      #       stack.unshift dep.key
+      #     end
 
-          if active
-            results << manifest
-          end
+      #     if active
+      #       results << manifest
+      #     end
 
-          results.concat(intern)
-        end
+      #     results.concat(intern)
+      #   end
 
-        results.map(&:name).uniq
-      end
+      #   results.map(&:name).uniq
+      # end
 
       def upstreams(manifest)
         lookup = to_groups
@@ -12007,7 +12053,7 @@ module Hokusai
       def dependents(manifest)
         lookup = to_groups
         manifests.reduce([]) do |memo, imanifest|
-          if imanifest.dependencies.map(&:hash).include?(manifest.key)
+          if imanifest.dependencies.map(&:key).include?(manifest.key)
             memo << lookup[imanifest.key]
           end
 
@@ -12026,6 +12072,8 @@ module Hokusai
 end
 module Hokusai
   module Deps
+    # Internal: Information about the dependency downloads
+    #           Emitted on each task resolution
     class OrchestrationInfo
       attr_reader :unblocked, :blocked, :building, :built, :active_sequences
 
@@ -12061,18 +12109,16 @@ module Hokusai
     end
 
     class Orchestrator
-      attr_reader :registry, :workers, :filter, :locked
+      attr_reader :registry, :workers
       attr_reader  :building, :built
       attr_accessor :unblocker_fiber
 
       attr_accessor :on_run_start_cb, :on_run_finished_cb, :on_task_start_cb, 
                     :on_task_succeed_cb, :on_task_failed_cb, :on_task_finished_cb, :on_unblocked_cb
 
-      def initialize(registry, workers: 1, filter: [], locked: {})
+      def initialize(registry, workers: 1)
         @registry = registry.invert
         @workers = workers
-        @filter = filter.empty? ? [] : filter
-        @locked = locked
 
         @building = []
         @built = []
@@ -12081,7 +12127,7 @@ module Hokusai
       end
 
       def build_list
-         !filter.empty? ? registry.filter(filter, locked) : registry.dag.nodes
+        registry.dag.nodes
       end
 
       [:on_run_start, :on_run_finished, :on_task_start, :on_task_succeed, :on_task_failed, :on_task_finished, :on_unblocked].each do |sym|
@@ -12213,8 +12259,13 @@ module Hokusai
 end
 module Hokusai
   module Deps
+    # Internal: Class to extract an uncompressed tarball
+    #         Adapted for MRuby from Minitar's implementation
+    #         https://github.com/halostatue/minitar/blob/main/lib/minitar.rb
+    #
+    #
     class Microtar; end
-    # Public: Implements the POSIX tar header as a Ruby class. The structure of
+    # Internal: Implements the POSIX tar header as a Ruby class. The structure of
     # the POSIX tar header is:
     #
     # ```c
@@ -12524,7 +12575,7 @@ module Hokusai
 end
 module Hokusai
   module Deps
-    # Implements the PAX Extended Header as a Ruby class. The header consists of following
+    # Internal: Implements the PAX Extended Header as a Ruby class. The header consists of following
     # format:
     #
     # ```
@@ -12650,32 +12701,29 @@ end
 
 module Hokusai
   module Deps
-    # Public: Class to extract an uncompressed tarball
-    #         Adapted for MRuby from Minitar's implementation
-    #         https://github.com/halostatue/minitar/blob/main/lib/minitar.rb
     class Microtar
       # The base class for any Minitar error.
-      Error = Class.new(::StandardError)
+      class Error < ::StandardError; end
       # Raised when a wrapped data stream class is not seekable.
-      NonSeekableStream = Class.new(Error)
+      class NonSeekableStream < Error; end
       # The exception raised when operations are performed on a stream that has previously
       # been closed.
-      ClosedStream = Class.new(Error)
+      class ClosedStream < Error; end
       # The exception raised when a filename exceeds 256 bytes in length, the maximum
       # supported by the standard Tar format.
-      FileNameTooLong = Class.new(Error)
+      class FileNameTooLong < Error; end
       # The exception raised when a data stream ends before the amount of data expected in the
       # archive's PosixHeader.
-      UnexpectedEOF = Class.new(Error)
+      class UnexpectedEOF < Error; end
       # The exception raised when a file contains a relative path in secure mode (the default
       # for this version).
-      SecureRelativePathError = Class.new(Error)
+      class SecureRelativePathError < Error; end
       # The exception raised when an entry name cannot be safely written on the current
       # platform (for example, a name containing `:` on Windows, which may address an NTFS
       # alternate data stream).
-      UnsafeFileNameError = Class.new(Error)
+      class UnsafeFileNameError < Error; end
       # The exception raised when a file contains an invalid POSIX header.
-      InvalidTarStream = Class.new(Error)
+      class InvalidTarStream < Error; end
 
       class Reader
         include Enumerable
@@ -12926,47 +12974,7 @@ end
 
 module Hokusai
   module Deps
-    # class RubyResolver
-    #   def self.write_to_file(path, filename)
-    #     File.open(filename, "w") { |io| io << new(path).code }
-    #   end
-
-    #   def initialize(file_path, document = File.read(file_path), seen = {})
-    #     @file_path = File.expand_path(file_path)
-    #     @document = document
-    #     @seen = seen
-    #     @seen[@file_path] = true
-    #   end
-
-    #   def code
-    #     substitute_paths!
-    #     resolve_imports!
-    #     @document
-    #   end
-
-    #   private
-
-    #   def substitute_paths!
-    #     @document = @document
-    #       .gsub(/\b__dir__\b/, File.dirname(@file_path).inspect)
-    #       .gsub(/\b__FILE__\b/, @file_path.inspect)
-    #   end
-
-    #   def resolve_imports!
-    #     dir = File.dirname(@file_path)
-
-    #     @document = @document.gsub(/require_relative\s+["']([^"']+)["']/) do
-    #       rel = $1
-    #       rel = "#{rel}.rb" unless rel.end_with?(".rb")
-    #       resolved = File.expand_path(rel, dir)
-
-    #       # require_relative loads a file once
-    #       @seen[resolved] ? "" : RubyResolver.new(resolved, File.read(resolved), @seen).code
-    #     end
-    #   end
-    # end
-
-    # Public: A class for evaluating a hokusai-pocket dependency manfiest
+    # Internal: A class for evaluating a hokusai-pocket dependency manfiest
     class Manifest
       def self.const_missing(name)
         sandbox = Hokusai::Deps::Sandbox
@@ -13007,7 +13015,7 @@ module Hokusai
             @dependencies = []
           end
 
-          def remote(url: nil, github: nil, path: nil, sha: nil, tag: nil, branch: nil)
+          def remote(url: nil, github: nil, path: nil, sha: nil, tag: nil, branch: "main")
             if !github.nil? then source = Sources::GitHub.new(github, sha: sha, tag: tag, branch: branch)
             elsif !url.nil? then source = Sources::Remote.new(url)
             else
@@ -13076,8 +13084,8 @@ module Hokusai
       # Public: Initialize a manifest
       # 
       # path - the path to this module's manifest relative to the project root
-      # from - the dependent source for this module,
-      def initialize(path = "Pocketfile", from: nil, registry: nil, lock: nil)
+      # from - the dependent source for this module
+      def initialize(path = "Pocketfile", from: nil, registry: nil)
         @path = path
         @from = from
         @registry = registry || Hokusai::Deps::Registry.new
@@ -13148,7 +13156,7 @@ module Hokusai
       end
 
       def key
-        from&.hash || "root".hash
+        from&.key || "root"
       end
 
       def parse
@@ -13161,7 +13169,7 @@ module Hokusai
         if (imports&.dependencies&.size || 0) > 0
           @deps ||= imports&.dependencies&.map do |source|
             manifest_location = File.join(DOWNLOAD_PATH, source.dir_name, "Pocketfile")
-            registry[source.key] || Manifest.new(manifest_location, from: source, registry: registry, lock: lock)
+            registry[source.key] || Manifest.new(manifest_location, from: source, registry: registry)
           end
         else
           []
@@ -13223,6 +13231,10 @@ module Hokusai
                 file_path = entry.name.split(File::SEPARATOR)
                 file_path.shift
 
+                if entry.full_name.start_with?(File::SEPARATOR) || file_path.include?("..")
+                  raise Microtar::SecureRelativePathError.new(entry.full_name)
+                end
+
                 if entry.directory? then ensure_dir(*path, *file_path)
                 elsif entry.file? 
                   rest = [*path, *(file_path[0...-1])]
@@ -13236,9 +13248,6 @@ module Hokusai
                 end
               end
 
-              # res.body is a tar.gz
-              # unpack.
-              # we unpack according to name?
               parse
             ensure
               @pending -= 1
@@ -13254,8 +13263,18 @@ end
 
 module Hokusai
   module Deps
+    # Internal: A namespace that dependencies are loaded into
     module Sandbox; end
 
+    # Internal: A proxy class to refer to dependencies
+    #
+    # Examples
+    #
+    #   # dependency classes/constants are unrolled directly
+    #   Hokusai.deps.Sumi.Checkbox
+    #   # use + to unroll dependency modules
+    #   include +Hokusai.deps.Sumi.Animated
+    #
     class Proxy
       def initialize(mod)
         @mod = mod
@@ -13279,6 +13298,7 @@ module Hokusai
       end
     end
 
+    # Internal: Processes installed manifests, auto-registers exported assets, and loads dependencies into Hokusai::Deps::Sandbox
     class Loader
       def self.from(path = "Pocketfile")
         manifest = Manifest.new(path)
@@ -13320,6 +13340,1797 @@ module Hokusai
         end
       end
     end
+  end
+end
+module Hokusai
+  # Public: Handles all tasks related to automation of an app for use in tests or otherwise.
+  module Automation
+  end
+end
+
+module Hokusai::Automation
+  # Public: Module for serializing & deserializing keypresses
+  module KeysTranscoder
+    KEYS = {
+      shift: "\ue008",
+      ctrl: "\ue009",
+      alt: "\ue00A",
+      super: "\ue03D",
+      lshift: "\ue008",
+      lctrl: "\ue009",
+      lalt: "\ue00A",
+      lsuper: "\ue03D",
+      rshift: "\ue050",
+      rctrl: "\ue051",
+      ralt: "\ue052",
+      rsuper: "\ue053",
+      enter: "\ue007",
+      tab: "\ue004",
+      backspace: "\ue003",
+      insert: "\ue016",
+      delete: "\ue017",
+      up: "\ue013",
+      right: "\ue014",
+      down: "\ue015",
+      left: "\ue012",
+      page_up: "\ue00E",
+      page_down: "\ue00F",
+      end: "\ue010",
+      home: "\ue011",
+      pause: "\ue00B",
+      escape: "\ue00C",
+      null: "\ue000",
+      cancel: "\ue001",
+      f1: "\ue031",
+      f2: "\ue032",
+      f3: "\ue033",
+      f4: "\ue034",
+      f5: "\ue035",
+      f6: "\ue036",
+      f7: "\ue037",
+      f8: "\ue038",
+      f9: "\ue039",
+      f10: "\ue03A",
+      f11: "\ue03B",
+      f12: "\ue03C",
+      kp0: "\ue01A",
+      kp1: "\ue01B",
+      kp2: "\ue01C",
+      kp3: "\ue01D",
+      kp4: "\ue01E",
+      kp5: "\ue01F",
+      kp6: "\ue020",
+      kp7: "\ue021",
+      kp8: "\ue022",
+      kp9: "\ue023",
+      multiply: "\ue024",
+      add: "\ue025",
+      separator: "\ue026",
+      subtract: "\ue027",
+      decimal: "\ue028",
+      divide: "\ue029",
+      equal: "\ue019",
+      caps_lock: "\ue054",
+      scroll_lock: "\ue055",
+      num_lock: "\ue056",
+      print_screen: "\ue057",
+      kb_menu: "\ue058",
+      back: "\ue059",
+      menu: "\ue05A",
+      volume_up: "\ue05B",
+      volume_down: "\ue05C",
+    }
+
+    REVERSE_KEYS = KEYS.invert
+
+    # Internal: Accessor for key codepoint
+    #
+    # key - a symbol representation of key
+    #
+    # Returns a codepoint
+    def self.[](key)
+      return KEYS[key] if KEYS[key]
+
+      raise Hokusai::Automation::Error.new("Unsupported key: #{key}")
+    end
+
+    # Internal: Decodes a string of codepoints to key symbols
+    #
+    # str - codepoints to decode
+    #
+    # Returns Array(Symbol | Array(Symbol))
+    def self.decode(str)
+      parts = str.split("")
+      keys = []
+      prog = []
+
+      while part = parts.shift
+
+        if key = REVERSE_KEYS[part]
+          if key == :null
+            keys << prog
+            prog = []
+          else
+            prog << key
+          end
+        else
+          prog << part.to_s
+        end
+      end
+
+      keys.concat prog
+      keys
+    end
+
+    # Internal: Encodes keys to codepoints
+    #
+    # keys - Array(Symbol | Array(Symbol))
+    #
+    # Returns string
+    def self.encode(keys)
+      keys.map { |key| encode_key(key) }.join("")
+    end
+
+    def self.encode_key(key)
+      case key
+      when Symbol
+        self[key]
+      when Array
+        key = key.map do |e|
+          if e.is_a?(Symbol)
+            self[e]
+          else
+            e
+          end
+        end
+
+        key << self[:null]
+        key.join("")
+      else
+        key.to_s
+      end
+    end
+  end
+end
+
+module Hokusai::Automation
+  class Error < StandardError; end
+  
+  # Public: A small log api for debugging automation
+  module Log
+    LEVELS = { "debug" => 0, "info" => 1, "warn" => 2, "error" => 3 }
+
+    def self.level
+      @level ||= LEVELS[ENV["LOG_LEVEL"].to_s] || 4
+    end
+
+    def self.debug(&block) = write(0, "DEBUG", &block)
+    def self.info(&block)  = write(1, "INFO", &block)
+    def self.warn(&block)  = write(2, "WARN", &block)
+    def self.error(&block) = write(3, "ERROR", &block)
+
+    def self.write(severity, label)
+      if severity >= level
+        message = "[automation #{label}] #{yield}" 
+        case label
+        when "DEBUG"
+          puts message.green
+        when "INFO"
+          puts message.blue
+        when "WARN"
+          puts message.yellow
+        when "ERROR"
+          puts message.red
+        end
+      end
+    end
+  end
+
+  CODE_TO_HML_KEY = {
+    '\0' => :null,
+    '\'' => :apostrophe,
+    ',' => :comma,
+    '-' => :minus,
+    '.' => :period,
+    '\\' => :slash,
+    '0' => :zero,
+    '1' => :one,
+    '2' => :two,
+    '3' => :three,
+    "4" => :four,
+    '5' => :five,
+    '6' => :six,
+    '7' => :seven,
+    '8' => :eight,
+    '9' => :nine,
+    ';' => :semicolon,
+    '=' => :equal,
+    'A' => :a,
+    'B' => :b,
+    'C' => :c,
+    'D' => :d,
+    'E' => :e,
+    'F' => :f,
+    'G' => :g,
+    'H' => :h,
+    'I' => :i,
+    'J' => :j,
+    'K' => :k,
+    'L' => :l,
+    'M' => :m,
+    'N' => :n,
+    'O' => :o,
+    'P' => :p,
+    'Q' => :q,
+    'R' => :r,
+    'S' => :s,
+    'T' => :t,
+    'U' => :u,
+    'V' => :v,
+    'W' => :w,
+    'X' => :x,
+    'Y' => :y,
+    'Z' => :z,
+    'a' => :a,
+    'b' => :b,
+    'c' => :c,
+    'd' => :d,
+    'e' => :e,
+    'f' => :f,
+    'g' => :g,
+    'h' => :h,
+    'i' => :i,
+    'j' => :j,
+    'k' => :k,
+    'l' => :l,
+    'm' => :m,
+    'n' => :n,
+    'o' => :o,
+    'p' => :p,
+    'q' => :q,
+    'r' => :r,
+    's' => :s,
+    't' => :t,
+    'u' => :u,
+    'v' => :v,
+    'w' => :w,
+    'x' => :x,
+    'y' => :y,
+    'z' => :z,
+    '[' => :left_bracket,
+    '/' => :backslash,
+    ']' => :right_bracket,
+    '~' => :grave,
+    ' ' => :space,
+    '\e' => :escape,
+  }.merge(KeysTranscoder::KEYS.to_h { |k, v| [k, k]})
+end
+module Hokusai::Automation
+  module DriverCommands
+    class Base 
+      attr_accessor :request_id, :status, :last_parent
+      attr_reader :state
+
+      [:waiting, :pending, :done].each do |key|
+        define_method("#{key}?") do
+          status == key
+        end
+
+        define_method("#{key}!") do
+          self.status = key
+        end
+      end
+
+      def initialize(hash)
+        @state = hash
+        @last_parent = nil
+      end
+
+      def status
+        @status ||= :waiting
+      end
+
+      def request_id
+        @request_id ||= begin
+          random = 6
+          value = Random.rand(36**random)
+          id = value.to_s(36)
+          id.ljust(random, '0')[0...random]
+        end
+      end
+
+      def on_complete(&block)
+        raise NotImplementedError.new("Must implement #{self.class}#on_complete")
+      end
+
+      def execute(blocks, canvas, input)
+        raise NotImplementedError.new("Must implement #{self.class}#execute")
+      end
+
+      def matches_block(block)
+        return false unless block.node.portal
+        
+        if location == block.node.portal.uuid.to_s
+          
+          return true
+        end
+
+        false
+      end
+
+      def matches_blocks(blocks)
+        if matches_block(blocks[0]) || (last_parent == blocks[1] && !last_parent.nil?)
+          self.last_parent = blocks[0]
+
+          return true
+        end
+
+        false
+      end
+
+      def mouse_center(canvas, input)
+        x = canvas.x + (canvas.width / 2)
+        y = canvas.y + (canvas.height / 2)
+  
+        mouse_move(x, y, input)
+      end
+
+      def mouse_move(x, y, input)
+        input.mouse.pos.x = x
+        input.mouse.pos.y = y
+      end
+    end
+  end
+end
+module Hokusai::Automation
+  module DriverCommands
+    class GetAttribute < Base      
+      attr_accessor  :value
+
+      def initialize(state)
+        @value = nil
+
+        super
+      end
+
+      def location
+        state[:uuid]
+      end
+
+      def attribute_name
+        state[:attribute_name]
+      end
+
+      def on_complete
+        done!
+
+        if value.nil?
+          return ::Hokusai::Automation::Error.new("Attribute #{attribute_name} not found")
+        end
+
+        return value
+      end
+
+      def execute(blocks, canvas, input)
+        return unless matches_block(blocks[0])
+
+        Log.debug { "Props: #{blocks[0].node.meta.props}" }
+        
+        attribute = blocks[0].node.meta.props[attribute_name.to_sym]
+
+        self.value = attribute
+      end
+    end
+  end
+end
+module Hokusai::Automation
+  module DriverCommands
+    class Invoke < Base
+      attr_accessor :value
+
+      def location
+        state[:uuid]
+      end
+
+      def method
+        state[:method]
+      end
+
+      def initialize(hash)
+        @value = nil
+
+        super
+      end
+
+      def on_complete
+        return value if done?
+      end
+
+      def execute(blocks, canvas, input)
+        return unless matches_block(blocks[0])
+
+        self.value = blocks[0].send(method)
+
+        done!
+      end   
+    end
+  end
+end
+
+module Hokusai::Automation
+  # Public: Represents a selector for a [Hokusai::Node] by AST selector (type/id/classes)
+  class Selector
+    attr_reader :node, :id, :class_list
+
+    def initialize(node, id, classes)
+      @node = node
+      @id = id
+      @class_list = classes || []
+    end
+
+    # Public: Does this selector match the provided Hokusai::Block?
+    #
+    # block - a [Hokusai::Block](/api/Hokusai/Block)
+    #
+    # Returns boolean
+    def matches(block)
+      if portal = block.node.portal
+        ast = portal.ast
+
+        matches = [[ast.type, node], [ast.id, id]].reduce(true) do |memo, (ast_property, target)|
+          next memo if target.nil?
+
+          target == ast_property && memo
+        end
+
+        return (class_list & ast.classes) == class_list && matches
+      end
+
+      false
+    end
+
+    # Public: Convert this selector to string
+    #
+    # Returns a string representation of selector
+    def to_s(str = "")
+      classes_string = nil
+
+      unless class_list.empty?
+        classes_string = ".#{class_list.join(".")}"
+
+        str << "#{node || ""}##{id || ""}#{classes_string || ""}"
+      end
+
+      str
+    end
+  end
+end
+
+module Hokusai::Automation
+  module Converters
+    # Internal: parses a selector string into a Hokusai::Automation::Selector
+    module SelectorConverter
+      # Internal: Parse the selector string
+      #
+      # selector - string
+      #
+      # Returns Hokusai::Automation::Selector
+      def self.parse_selectors(selector)
+        final = []
+        scanner = StringScanner.new(selector)
+
+        while !scanner.eos?
+          if node = scan_node(scanner)
+            id = scan_id(scanner)
+            classes = scan_classes(scanner)
+            final << Selector.new(node, id, classes)
+
+            scan_space(scanner)
+          elsif id = scan_id(scanner)
+            classes = scan_classes(scanner)
+            final << Selector.new(nil, id, classes)
+
+            scan_space(scanner)
+          elsif classes = scan_classes(scanner)
+            final << Selector.new(nil, nil, classes)
+
+            scan_space(scanner)
+          else
+            scanner.terminate
+
+            if scanner.rest.empty?
+              scanner.terminate
+            else
+              raise Automation::Error.new("Error Scanning: Improperly formatted selector: #{scanner.rest}")
+            end
+          end
+        end
+
+        final
+      end
+
+      private
+
+      def self.scan_id(scanner)
+        return if scanner.eos?
+        scanner.scan(/^\#([A-Za-z0-9-_]+)/)
+        scanner&.[](1)
+      end
+
+      def self.scan_classes(scanner)
+        return if scanner.eos?
+        scanner.scan(/(^(\.[A-Za-z0-9-_]+)+)/)
+        scanner&.[](1)&.[](1..-1)&.split(".")
+      end
+
+      def self.scan_node(scanner)
+        scanner.scan(/^[A-Za-z0-9-_]+/)
+      end
+
+      def self.scan_space(scanner)
+        scanner.scan(/\s*/)
+      end
+    end
+  end
+end
+
+module Hokusai::Automation
+  module DriverCommands
+    class Locate < Base    
+      attr_reader :matches
+
+      def initialize(hash)
+        @matches = []
+        @selectors = nil
+
+        super
+      end
+
+      def on_complete
+        return if waiting?
+        
+        done!
+
+        return ::Hokusai::Automation::Error.new("No matches found") if matches.empty?
+
+        matches.size == 1 ? matches.first : matches
+      end
+
+      def selectors
+        @selectors ||= Converters::SelectorConverter.parse_selectors(state[:selector])
+        @selectors
+      end
+
+      def execute(blocks, canvas, input)
+        if selector = selectors.shift
+          if selector.matches(blocks[0])
+            Log.debug {"Location match! #{selector}" }
+
+            portal = blocks[0].node.portal
+            
+            Log.debug { "uuid: #{portal.uuid.to_s}" }
+
+            matches << portal.uuid.to_s
+
+            selectors.unshift(selector) if selectors.empty?
+          else
+            selectors.unshift(selector)
+          end
+        end
+      end      
+    end
+  end
+end
+
+module Hokusai::Automation
+  module DriverCommands
+    class TriggerKeyboard < Base
+      attr_reader :exception
+
+      def initialize(state)
+        @exception = nil
+
+        super
+      end
+
+      def location
+        state[:uuid]
+      end
+
+      def keys
+        @keys ||= KeysTranscoder.decode(state[:keys])
+      end
+
+      def on_complete
+        if keys.empty?
+          done!
+        end
+
+        return exception || true
+      end
+
+      def execute(blocks, canvas, input)
+        return unless matches_block(blocks[0])
+
+        Log.info { "Trigger keypress on #{blocks[0].class}" }
+
+        decode_key = keys.shift
+
+        mouse_center(canvas, input)
+        input.mouse.left.clicked = true
+
+        begin
+          key_results = to_hml_keygroup(decode_key)
+
+          input.keyboard.reset
+
+          key_results.each do |key|
+            Log.info { "populating #{key}"}
+
+            input.keyboard.set(key, true)
+          end
+        rescue Automation::Error => ex
+          keys.clear
+          self.exception = ex
+          
+          done!
+        end
+      end
+
+      # Transforms a DecodedKey to an array of `LibHokusai::HmlInputKey`
+      def to_hml_keygroup(decode_key)
+        key_group = []
+
+        case decode_key
+        when Array
+          decode_key.each do |key|
+            if hml_key = CODE_TO_HML_KEY[key]
+              key_group << hml_key
+            else
+              raise Automation::Error.new("Error translating key to HmlInput: #{key} not found")
+            end
+          end
+        else
+          if hml_key = CODE_TO_HML_KEY[decode_key]
+            key_group << hml_key
+          else
+            raise Automation::Error.new("Error translating key to HmlInput: #{key} not found")
+          end
+        end
+
+        key_group
+      end
+
+      def to_hml_keys
+        hml_keys = []
+
+        keys.each do |decode_key|
+          hml_keys << to_hml_keygroup(decode_key)
+        end
+
+        hml_keys
+      end
+    end
+  end
+end
+module Hokusai::Automation
+  module DriverCommands
+    module MouseMethods
+      def trigger_mouse(input, **args)
+        args.each do |which, bool|
+          input.mouse.left.send("#{which}=", bool)
+        end
+      end
+    end
+
+    class TriggerMouseBase < Base
+      include MouseMethods
+
+      attr_accessor :value
+    
+      def initialize(hash)
+        @value = false
+
+        super
+      end
+
+      def location
+        state[:uuid]
+      end
+
+      def button
+        state[:button]
+      end
+
+      def button_symbol
+        {
+          0 => :left,
+          1 => :middle,
+          2 => :right
+        }[button]
+      end
+
+      def on_complete
+        return value if done?
+
+        return Automation::Error.new("Could not locate block")
+      end
+    end
+
+    class TriggerMouseDown < TriggerMouseBase
+      def execute(blocks, canvas, input)
+        if matches_blocks(blocks)
+          
+          mouse_center(canvas, input)
+          trigger_mouse(input, down: true)
+
+          self.value = true
+          
+          done!
+        end
+      end
+    end
+
+    class TriggerMouseUp < TriggerMouseBase
+      def execute(blocks, canvas, input)
+        if matches_blocks(blocks)
+          
+          mouse_center(canvas, input)
+          trigger_mouse(input, up: true)
+
+          self.value = true
+          
+          done!
+        end
+      end
+    end
+
+    class TriggerMouseClick < TriggerMouseBase
+      def execute(blocks, canvas, input)
+        if matches_blocks(blocks)
+          mouse_center(canvas, input)
+          trigger_mouse(input, clicked: true)
+
+          self.value = true
+          
+          done!
+        end
+      end
+    end
+
+    class TriggerMouseRelease < TriggerMouseBase
+      def execute(blocks, canvas, input)
+        if matches_blocks(blocks)
+          
+          mouse_center(canvas, input)
+          trigger_mouse(input, released: true)
+
+          self.value = true
+          
+          done!
+        end
+      end
+    end
+
+    class TriggerMouseHover < Base
+      def location
+        state[:uuid]
+      end
+
+      def on_complete
+        return true if done?
+
+        return Automation::Error.new("Could not locate block")
+      end
+
+      def execute(blocks, canvas, input)
+        if matches_block(blocks[0])
+          mouse_center(canvas, input)
+
+          done!
+        end
+      end
+    end
+
+    class TriggerMouseMove < Base
+      def x
+        state[:x]
+      end
+
+      def y
+        state[:y]
+      end
+
+      def on_complete
+        return true
+      end
+
+      def execute(blocks, canvas, input)
+        mouse_move(x, y, input) unless done?
+
+        done!
+      end
+    end
+
+    class TriggerMouseDrag < Base
+      include MouseMethods
+
+      attr_accessor :dragging, :cursory_y, :button
+
+      def initialize(hash)
+        @dragging = false
+        @cursory_y = 0.0
+        @button = 0
+
+        super
+      end
+
+      def location
+        state[:uuid]
+      end
+
+      def x
+        state[:x]
+      end
+
+      def y
+        state[:y]
+      end
+
+      def on_complete
+        return false if dragging
+
+        true
+      end
+
+      def execute(blocks, canvas, input)
+        if matches_block(blocks[0])
+          local_x = x || canvas.x + (canvas.width / 2.0)
+          local_y = y || canvas.y + (canvas.height / 2.0)
+
+          if cursor_y < local_y && dragging
+            trigger_mouse(input, down: true)
+            mouse_move(local_x, cursor_y, input)
+
+            self.cursor_y += 2.0
+          elsif !dragging
+            trigger_mouse(input, clicked: true)
+
+            self.dragging = true
+          else
+            self.dragging = false
+            
+            done!
+          end
+        end
+      end
+    end
+
+    class TriggerMouseWheel < Base
+      def location
+        state[:uuid]
+      end
+
+      def scroll_amount
+        state[:scroll_amount]
+      end
+
+      def on_complete
+        return true if done?
+
+        return Automation::Error.new("Could not locate block")
+      end
+
+      def execute(blocks, canvas, input)
+        if matches_block(blocks[0])
+          mouse_center(canvas, input)
+
+          input.mouse.scroll = scroll_amount
+
+          done!
+        end
+      end
+    end
+  end
+end
+module Hokusai::Automation
+  # Internal: A queue of DriverCommands
+  #           The queue is processed async on each iteration of the event loop
+  class DriverCommandQueue
+    attr_accessor :commands
+
+    def initialize
+      @commands = []
+    end
+
+    # Internal: Process any completed commands and add results to provided hashmap
+    #
+    # results - a hashmap to set results to
+    #
+    # Returns nothing
+    def completed(results)
+      if command = commands[0]
+        # command was added in the middle of a render cycle, don't complete it.
+        return if command.waiting?
+
+        if value = command.on_complete
+          case value
+          when ::Hokusai::Automation::Error
+            results[command.request_id] = [command, value]
+          else
+            results[command.request_id] = [command, value]
+          end
+        end
+
+        if command.done?
+          commands.shift
+        end
+      end
+    end
+
+    # Internal: Processes any availabe commands in the queue
+    #
+    # blocks - An array/tuple of [block, parent]
+    # canvas - a Hokusai::Canvas
+    # input - a Hokusai::Input
+    #
+    # Returns a Tuple containing the command and it's wrapped return value
+    def process(blocks, canvas, input)
+      return nil if commands.empty?
+
+      command = commands[0]
+
+      # wait for the start of the render loop
+      # 
+      # if there is no parent, execute the command
+      return if !blocks[1].nil? && command.waiting?
+
+      command.pending! if command.waiting?
+      command.execute(blocks, canvas, input)
+    end
+  end
+end
+
+
+module Hokusai
+  module Automation
+    # Public: Driver used to automate Hokusai applications.  Run from the same process as the application
+    #
+    # Examples
+    #
+    #   transport = Hokusai::Automation::TCPServer.new("127.0.0.1", 4666)
+    #   driver = Hokusai::Automation::Driver.new(transport)
+    #   driver.serve
+    #   #
+    #   command = Hokusai::Automation::DriverCommands::Locate.new({ selector: "#container"})
+    #   driver.execute(command)
+    #   driver.complete
+    #   driver.results[command.request_id] # => the command result
+    #   driver.stop
+    #
+    class Driver
+      attr_reader :server, :queue, :results
+
+      # Public: Initializer
+      #
+      # transport - a compatible transport [Hokusai::Automation::Server](/api/Hokusai/Automation/Server)
+      #
+      def initialize(adapter)
+        @queue = DriverCommandQueue.new
+        @results = {}
+        @server = adapter
+      end
+
+      # Public: sets a callback used for Fiber scheduling
+      #
+      # block - a callback
+      #
+      # Returns nothing
+      def on_tick(&block)
+        @on_tick = block
+      end
+
+      # Internal: Called from the backend after a frame render
+      #
+      # Returns nothing
+      def tick
+        complete
+        
+        server.poll
+        @on_tick&.call
+      end
+
+      # Public: Starts the transport
+      #
+      # Returns nothing
+      def serve
+        @server.start(self)
+      end
+
+      # Public: Stops the transport
+      #
+      # Returns nothing
+      def stop
+        @server&.stop
+      end
+
+      # Public: Processes any completed commands and sets them to #results
+      #
+      # Returns nothing
+      def complete
+        queue.completed(results)
+      end
+      
+      # Public: Adds a driver command to the queue to be executed
+      #         Commands process one-by-one on each iteration of the UI loop.
+      #         When a command is finished, its result will be populated in `#results`
+      #
+      # command - A [Hokusai::Automation::DriverCommands](/api/Hokusai/Automation/DriverCommands)
+      #
+      # Returns nothing
+      def execute(command)
+        queue.commands << command
+      end
+
+      # Internal: Process a command with the given UI state
+      #           Results will added to the results hash and picked up by the current server request
+      # 
+      # blocks - a tuple containing a block and its parent
+      # canvas - the current canvas being painted
+      # input - the application input state for this loop iteration
+      def process(blocks, canvas, input)
+        queue.process(blocks, canvas, input)
+      end
+    end
+  end
+end
+
+module Hokusai::Automation
+  # Public: Module for serializing & deserializing keypresses
+  module KeysTranscoder
+    KEYS = {
+      shift: "\ue008",
+      ctrl: "\ue009",
+      alt: "\ue00A",
+      super: "\ue03D",
+      lshift: "\ue008",
+      lctrl: "\ue009",
+      lalt: "\ue00A",
+      lsuper: "\ue03D",
+      rshift: "\ue050",
+      rctrl: "\ue051",
+      ralt: "\ue052",
+      rsuper: "\ue053",
+      enter: "\ue007",
+      tab: "\ue004",
+      backspace: "\ue003",
+      insert: "\ue016",
+      delete: "\ue017",
+      up: "\ue013",
+      right: "\ue014",
+      down: "\ue015",
+      left: "\ue012",
+      page_up: "\ue00E",
+      page_down: "\ue00F",
+      end: "\ue010",
+      home: "\ue011",
+      pause: "\ue00B",
+      escape: "\ue00C",
+      null: "\ue000",
+      cancel: "\ue001",
+      f1: "\ue031",
+      f2: "\ue032",
+      f3: "\ue033",
+      f4: "\ue034",
+      f5: "\ue035",
+      f6: "\ue036",
+      f7: "\ue037",
+      f8: "\ue038",
+      f9: "\ue039",
+      f10: "\ue03A",
+      f11: "\ue03B",
+      f12: "\ue03C",
+      kp0: "\ue01A",
+      kp1: "\ue01B",
+      kp2: "\ue01C",
+      kp3: "\ue01D",
+      kp4: "\ue01E",
+      kp5: "\ue01F",
+      kp6: "\ue020",
+      kp7: "\ue021",
+      kp8: "\ue022",
+      kp9: "\ue023",
+      multiply: "\ue024",
+      add: "\ue025",
+      separator: "\ue026",
+      subtract: "\ue027",
+      decimal: "\ue028",
+      divide: "\ue029",
+      equal: "\ue019",
+      caps_lock: "\ue054",
+      scroll_lock: "\ue055",
+      num_lock: "\ue056",
+      print_screen: "\ue057",
+      kb_menu: "\ue058",
+      back: "\ue059",
+      menu: "\ue05A",
+      volume_up: "\ue05B",
+      volume_down: "\ue05C",
+    }
+
+    REVERSE_KEYS = KEYS.invert
+
+    # Internal: Accessor for key codepoint
+    #
+    # key - a symbol representation of key
+    #
+    # Returns a codepoint
+    def self.[](key)
+      return KEYS[key] if KEYS[key]
+
+      raise Hokusai::Automation::Error.new("Unsupported key: #{key}")
+    end
+
+    # Internal: Decodes a string of codepoints to key symbols
+    #
+    # str - codepoints to decode
+    #
+    # Returns Array(Symbol | Array(Symbol))
+    def self.decode(str)
+      parts = str.split("")
+      keys = []
+      prog = []
+
+      while part = parts.shift
+
+        if key = REVERSE_KEYS[part]
+          if key == :null
+            keys << prog
+            prog = []
+          else
+            prog << key
+          end
+        else
+          prog << part.to_s
+        end
+      end
+
+      keys.concat prog
+      keys
+    end
+
+    # Internal: Encodes keys to codepoints
+    #
+    # keys - Array(Symbol | Array(Symbol))
+    #
+    # Returns string
+    def self.encode(keys)
+      keys.map { |key| encode_key(key) }.join("")
+    end
+
+    def self.encode_key(key)
+      case key
+      when Symbol
+        self[key]
+      when Array
+        key = key.map do |e|
+          if e.is_a?(Symbol)
+            self[e]
+          else
+            e
+          end
+        end
+
+        key << self[:null]
+        key.join("")
+      else
+        key.to_s
+      end
+    end
+  end
+end
+
+module Hokusai::Automation
+  class Error < StandardError; end
+  
+  # Public: A small log api for debugging automation
+  module Log
+    LEVELS = { "debug" => 0, "info" => 1, "warn" => 2, "error" => 3 }
+
+    def self.level
+      @level ||= LEVELS[ENV["LOG_LEVEL"].to_s] || 4
+    end
+
+    def self.debug(&block) = write(0, "DEBUG", &block)
+    def self.info(&block)  = write(1, "INFO", &block)
+    def self.warn(&block)  = write(2, "WARN", &block)
+    def self.error(&block) = write(3, "ERROR", &block)
+
+    def self.write(severity, label)
+      if severity >= level
+        message = "[automation #{label}] #{yield}" 
+        case label
+        when "DEBUG"
+          puts message.green
+        when "INFO"
+          puts message.blue
+        when "WARN"
+          puts message.yellow
+        when "ERROR"
+          puts message.red
+        end
+      end
+    end
+  end
+
+  CODE_TO_HML_KEY = {
+    '\0' => :null,
+    '\'' => :apostrophe,
+    ',' => :comma,
+    '-' => :minus,
+    '.' => :period,
+    '\\' => :slash,
+    '0' => :zero,
+    '1' => :one,
+    '2' => :two,
+    '3' => :three,
+    "4" => :four,
+    '5' => :five,
+    '6' => :six,
+    '7' => :seven,
+    '8' => :eight,
+    '9' => :nine,
+    ';' => :semicolon,
+    '=' => :equal,
+    'A' => :a,
+    'B' => :b,
+    'C' => :c,
+    'D' => :d,
+    'E' => :e,
+    'F' => :f,
+    'G' => :g,
+    'H' => :h,
+    'I' => :i,
+    'J' => :j,
+    'K' => :k,
+    'L' => :l,
+    'M' => :m,
+    'N' => :n,
+    'O' => :o,
+    'P' => :p,
+    'Q' => :q,
+    'R' => :r,
+    'S' => :s,
+    'T' => :t,
+    'U' => :u,
+    'V' => :v,
+    'W' => :w,
+    'X' => :x,
+    'Y' => :y,
+    'Z' => :z,
+    'a' => :a,
+    'b' => :b,
+    'c' => :c,
+    'd' => :d,
+    'e' => :e,
+    'f' => :f,
+    'g' => :g,
+    'h' => :h,
+    'i' => :i,
+    'j' => :j,
+    'k' => :k,
+    'l' => :l,
+    'm' => :m,
+    'n' => :n,
+    'o' => :o,
+    'p' => :p,
+    'q' => :q,
+    'r' => :r,
+    's' => :s,
+    't' => :t,
+    'u' => :u,
+    'v' => :v,
+    'w' => :w,
+    'x' => :x,
+    'y' => :y,
+    'z' => :z,
+    '[' => :left_bracket,
+    '/' => :backslash,
+    ']' => :right_bracket,
+    '~' => :grave,
+    ' ' => :space,
+    '\e' => :escape,
+  }.merge(KeysTranscoder::KEYS.to_h { |k, v| [k, k]})
+end
+module Hokusai
+  module Automation
+    class Client
+      # Public: Represents a located Hokusai::Block
+      class Block
+        attr_reader :uuid, :client
+
+        def self.locate(selector, client)
+          value = client.make_request("locate", { selector: selector })
+          new(value, client)
+        end
+
+        def self.locate_all(selector, client)
+          value = client.make_request("locate", { selector: selector })
+
+          value.map do |val|
+            new(val, client)
+          end
+        end
+
+        # Public: Initializer
+        #
+        # uuid - the unique id of the located Hokusai::Node
+        # client - the calling Hokusai::Automation::Client
+        #
+        def initialize(uuid, client)
+          @uuid = uuid
+          @client = client
+        end
+
+        [[:left, 0], [:middle, 1], [:right, 2]].each do |(type, button)|
+          define_method("#{type}_click") do
+            client.make_request("click", {uuid: uuid, button: button})
+          end
+
+          define_method("#{type}_mouseup") do
+            client.make_request("mouseup", {uuid: uuid, button: button})
+          end
+        end
+    
+        # Public: Sends a left click command to this block
+        #
+        # Returns nothing
+        def click
+          left_click
+        end
+
+        # Public: Sends a left mouseup command to this block
+        #
+        # Returns nothing
+        def mouseup
+          left_mouseup
+        end
+
+        # Public: Fetches a prop for this block by name
+        #
+        # name - the name of the prop
+        #
+        # Returns the prop value, if one exists
+        def prop(name)
+          client.make_request("attribute", { uuid: uuid, attribute_name: name})
+        end
+
+        # Public: Invokes a method on this block
+        #
+        # name - the method to invoke
+        #
+        # Returns the return value of the method
+        def invoke(name)
+          client.make_request("invoke", {uuid: uuid, method: name})
+        end
+
+        # Public: Hover over this block
+        #
+        # Returns nothing
+        def hover
+          client.make_request("hover", { uuid: uuid })
+        end
+
+        # Public: Drag this block to a new place
+        #
+        # x - target x coordinate (float)
+        # y - target y coordinate (float)
+        #
+        # Returns nothing
+        def drag_to(x, y)
+          client.make_request("drag", {uuid: uuid, x: x, y: y})
+        end
+
+        # Public: Sends a string or array of keys to this block
+        #
+        # keys - String | Array(Symbol | String)
+        #
+        # Returns nothing
+        def send_keys(keys)
+          case keys
+          when String
+            encoded = KeysTranscoder.encode(keys.chars)
+          else
+            encoded = KeysTranscoder.encode(keys)
+          end
+
+          client.make_request("keyboard", {uuid: uuid, keys: encoded})
+        end
+    
+        # Public: Scrolls to y coordinate
+        #
+        # to - a y coordinate
+        #
+        # Returns nothing
+        def scroll(to)
+          client.make_request("mousewheel", { uuid: uuid, scroll_amount: to })
+        end
+      end
+    end
+  end
+end
+
+
+module Hokusai
+  module Automation
+    # Public: A client used to automate Hokusai application
+    class Client
+      attr_reader :transport
+
+      # Public: Initializer
+      #
+      # transport - a compatible transport
+      #
+      def initialize(transport)
+        @transport = transport
+        loop do
+          break if make_request("ready", {})
+        end
+      end
+
+      # Internal: Makes a request across the transport
+      #
+      # command - One of Hokusai::Automation::ROUTES.keys (String)
+      # data - a hash of related command data
+      # 
+      # Returns the value from the command (anything)
+      def make_request(command, data)
+        transport.request(command, data)
+      end
+
+      # Public: Closes the transport
+      #
+      # Returns nothing
+      def close
+        transport.close
+      end
+
+      # Public: Locates a Hokusai::Block by it's node selector
+      #
+      # selector - a Node/Ast selector string
+      # block - a callback that yields the located Client::Block
+      # 
+      # Returns Client::Block if no callback provided
+      def block(selector)
+        block = Client::Block.locate(selector, self)
+        if block_given?
+          yield block
+        else
+          block
+        end
+      end
+
+      # Public: alias for block
+      def blocks(selector)
+        Client::Block.locate(selector, self)
+      end
+    end
+  end
+end
+
+module Hokusai
+  module Automation
+    BUFFER_SIZE = 4096
+
+    # Public: Base server interface
+    #         Should be able to start, process [Driver](/api/Hokusai/Automation/Driver) commands, and stop.
+    class Server
+      # Public: starts the server
+      #
+      # driver - A [Hokusai::Automation::Driver](/api/Hokusai/Automation/Driver)
+      #
+      # Returns nothing
+      def start(driver); end
+
+      # Public: Stops the server
+      #
+      # Returns nothing
+      def stop; end
+      
+      # Public: Poll for new messages, used in [Driver#tick](/api/Hokusai/Automation/Driver#tick)
+      #
+      # Returns nothing
+      def poll; end
+    end
+
+    # Public:  A TCP transport to be used in [Hokusai::Automation::Client](/api/Hokusai/Automation/Client)
+    #         provides transport#request(command: String, data: Hash) and communicates with a TCPServer
+    class TCPClient
+      attr_reader :timeout, :host, :port
+
+      # Public: Initializer
+      #
+      # host - a TCP hostname (eg: "127.0.0.1")
+      # port - a TCP port (eg: 4666)
+      # kwargs - configuration options
+      #          :timeout - a request/connection timeout in seconds
+      # block - a callback triggered on reading a buffer.  Used for fiber scheduling
+      def initialize(host, port, timeout: 5, &wait)
+        @host = host
+        @port = port
+        @timeout = timeout
+        Log.debug { "connecting to client"}
+        @socket = connect
+        Log.debug { "connected"}
+        @on_wait = wait
+      end
+
+      # Public: Closes the connection
+      #
+      # Returns nothing
+      def close
+        @socket.close
+      end
+
+      # Public: Process a driver command request
+      #
+      # command - One of Hokusai::Automation::ROUTES.keys (String)
+      # data - a hash of related command data
+      # 
+      # Returns the value from the command (anything)
+      def request(command, data)
+        Log.debug { "Sending: #{command}"}
+        @socket.write({ "command" => command, "data" => data }.to_json + "\n")
+        Log.debug { "Sent / Reading response"}
+        response = read
+
+        raise Automation::Error.new(response["error"].to_s) if response.key?("error")
+
+        response["value"]
+      end
+
+      # Internal: Read from TCP socket
+      #
+      # Returns a hash { value: "some value" } or { error: "Some error message" }
+      def read
+        now = Hokusai.monotonic
+        buffer = ""
+
+        while Hokusai.monotonic - now < timeout
+          begin
+            if IO.select([@socket], nil, nil, 0).nil?
+              @on_wait.call
+              next
+            end
+
+            Log.debug { "Client reading response" }
+            data = @socket.recv(BUFFER_SIZE)
+            if data.nil? || data.empty?
+              raise Automation::Error.new("Server closed the connection")
+              return 
+            end
+
+            buffer += data
+            if data =~ /\n$/
+              return JSON.parse(buffer)
+            end
+          rescue StandardError => ex
+            Log.error { ex.message}
+          end
+        end
+      end
+
+      # Internal: Connect to server on @host/@port
+      #
+      # Returns TCPSocket
+      def connect
+        now = Hokusai.monotonic
+        while Hokusai.monotonic - now < timeout
+          begin
+            return TCPSocket.new(host, port)
+          rescue StandardError => ex
+          end
+        end
+
+        raise Hokusai::Error.new("Could not connect to #{host}:#{port} in #{timeout} seconds.  #{ex.message}")
+      end
+    end
+
+    # Public: A TCPServer to be used as a transport in [Hokusai::Automation::Driver](/api/Hokusai/Automation/Driver)
+    class TCPServer < Server
+      attr_reader :host, :port, :queue, :timeout, :connections, :driver
+
+      # Public: initializer
+      #
+      # host - a TCP hostname (eg: "127.0.0.1")
+      # port - a TCP port (eg: 4666)
+      # kwargs - configuration options
+      #          :timeout - a request/connection timeout in seconds
+      def initialize(host, port, timeout: 5)
+        @host = host
+        @port = port
+        @timeout = timeout
+        @socket = nil
+        @queue = {}
+        @connections = {}
+      end
+
+      # Public: Starts the TCPServer
+      #
+      # driver - a [Hokusai::Automation::Driver](/api/Hokusai/Automation/Driver)
+      #
+      # Returns nothing
+      def start(driver)
+        Log.debug { "Starting server @ #{host}:#{port}"}
+        @socket = ::TCPServer.new(host, port)
+        @driver = driver
+      end
+
+      # Public: Stops this server
+      #
+      # Returns nothing
+      def stop
+        Log.debug { "Stopping server"}
+
+        @connections.keys.each(&:close)
+        @socket&.close
+        @socket = nil
+        @queue = {}
+      end
+
+      # Internal: Writes hash to a connected socket
+      #
+      # connection - the connected TCPSocket
+      # hash - a payload (hash) to be written as newline delimited json
+      #
+      # Returns nothing
+      def respond(conn, hash)
+        conn.write(hash.to_json + "\n")
+      end
+
+      def send_command(conn, data)
+        body = JSON.parse(data[:buffer])
+        name = body["command"]
+
+        if name == "ready"
+          Log.debug { "sending readiness response" }
+          respond(conn, { value: true })
+          data[:status] = :wait
+          data[:request] = nil
+          data[:buffer] = ""
+        end
+
+        if klass = Automation::ROUTES[name]
+          command = klass.new(body["data"].map {|k,v| [k.to_sym, v]}.to_h)
+
+          driver.execute(command)
+          data[:request] = command.request_id
+          data[:status] = :pending
+        end
+      end
+
+      # Internal: Polls this server and all connected sockets for IO readiness.
+      #           If the server is ready, accept a socket and add it to the connections.
+      #           If a socket is ready, process the incoming command
+      # 
+      # Returns nothing
+      def poll
+        return if @socket.nil?
+
+        connections.each do |conn, data|
+          case data[:status]
+          when :start
+            send_command(conn, data)
+          when :pending
+            if result = driver.results[data[:request]]
+              _, value = result
+              respond(conn, { value: value })
+              data[:status] = :wait
+              data[:response] = nil
+              data[:buffer] = ""
+            end
+          end
+        end
+
+        if sockets = IO.select([@socket, *connections.keys], nil, nil, 0)
+          sockets[0].each do |socket|
+            if @socket == socket
+              Log.debug { "Incoming connection" }
+
+              conn = @socket.accept
+              connections[conn] = { buffer: "", status: :wait }
+
+              next
+            end
+
+            Log.debug { "Connection ready to read"}
+            conn = socket
+
+            if (data = conn.recv(BUFFER_SIZE)) && connections[conn][:status] == :wait
+              connections[conn][:buffer] += data
+
+              if data =~ /\n$/
+                Log.debug { "Recieved all data: #{connections[conn][:buffer]}"}
+                connections[conn][:status] = :start
+
+              end
+            end
+          end
+        end
+      rescue StandardError => ex
+        Log.error { ex.message }
+      end
+    end
+  end
+end
+
+
+module Hokusai
+  module Automation
+    # Public: Testing mixin for specs
+    module Testing
+      # Public: Spins up a live app class in window, and yields a [Hokusai::Automation::Client](/api/Hokusai/Automation/Client) and the app instance
+      #         to automate the application over localhost. The window is closed if the callback raises.
+      #
+      # klass - A [Hokusai::Block.class](/api/Hokusai/Block)
+      # kwargs - config options
+      #             :width - integer for app width
+      #             :height - integer for app height
+      #             :port - port (integer) for driver to automation over TCP
+      # block - A callback that yields a [Hokusai::Client](/api/Hokusai/Automation/Client) and [app instance](/api/Hokusai/Block)
+      def with_app(klass, width: 500, height: 500, port: 4333, &block)
+        app = klass.mount
+        server = Hokusai::Automation::TCPServer.new("127.0.0.1", port)
+        driver = Hokusai::Automation::Driver.new(server)
+        result = nil
+        test = Fiber.new do
+          begin
+            client = Hokusai::Automation::TCPClient.new("127.0.0.1", port) do 
+              Fiber.yield
+            end
+            block.call(Hokusai::Automation::Client.new(client), app)
+          rescue StandardError => ex
+            result = ex
+          ensure
+            Hokusai.close_window
+          end
+        end
+
+        driver.on_tick do
+          test.resume if test.alive?
+        end
+
+        backend = Hokusai::Backend.new do |config|
+          config.width = width
+          config.height = height
+          config.event_waiting = false
+          config.automate(driver)
+          config.after_load do
+            Hokusai.fonts.register "default", Hokusai::Backend::Font.default if Hokusai.fonts.fonts["default"].nil?
+            Hokusai.fonts.activate "default"
+          end
+        end
+
+        backend.run(app)
+
+        raise result if result
+      ensure
+        driver&.stop
+      end
+    end
+
+    ROUTES = {
+      "locate"     => DriverCommands::Locate,
+      "invoke"     => DriverCommands::Invoke,
+      "attribute"  => DriverCommands::GetAttribute,
+      "click"      => DriverCommands::TriggerMouseClick,
+      "mouseup"    => DriverCommands::TriggerMouseUp,
+      "drag"       => DriverCommands::TriggerMouseDrag,
+      "hover"      => DriverCommands::TriggerMouseHover,
+      "mousemove"  => DriverCommands::TriggerMouseMove,
+      "mousewheel" => DriverCommands::TriggerMouseWheel,
+      "keyboard"   => DriverCommands::TriggerKeyboard
+    }
   end
 end
 

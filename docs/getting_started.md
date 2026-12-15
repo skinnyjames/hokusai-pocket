@@ -114,3 +114,103 @@ You should see something like
 
 Since we configured the application to use hot reloading, you can also edit the app and it will update in real time.
 
+# Installing dependencies
+
+The `hokusai-pocket` binary ships with the ability to fetch and install remote dependencies.
+
+Fetched dependencies are picked up automatically by `hokusai-pocket run`
+
+## Writing a dependency
+
+For an example, let's assume this repo structure located at the github project `skinnyjames/test`
+
+```
+/src
+  test.rb
+/assets
+  font.ttf
+Pocketfile
+```
+
+Notice the file `Pocketfile`.  This will be a ruby file where the project can declare 
+
+* imports (other projects it depends on)
+* exports (its entrypoint and any assets)
+
+Here's what it looks like.
+
+```ruby
+# Pocketfile
+export Test do
+  entrypoint "src/test.rb"
+
+  assets do
+    font "body", "assets/font.ttf", size: 120
+  end
+end
+```
+
+```ruby
+# src/test.rb
+# a block that draws white text on a red background.
+module Test
+  class MakeItRed < Hokusai::Block
+    template <<-EOF
+    [template]
+      virtual
+    EOF
+
+    computed! :content
+
+    def render(canvas)
+      draw do
+        rect(canvas.x, canvas.y, canvas.width, canvas.height) do |command|
+          command.color = Hokusai::Color.new(222,0,0)
+        end
+
+        text(content, canvas.x + canvas.width / 2.0, canvas.y + canvas.height / 2.0) do |command|
+          command.color = Hokusai::Color.new(222,222,222)
+          # font will be auto registered under our export namespace
+          command.font = Hokusai.fonts.get("Test/body")
+        end
+      end
+    end
+  end
+end
+```
+
+## Using a dependency
+
+Beautiful.  Let's use it by declaring our own `Pocketfile`
+
+```ruby
+# our Pocketfile
+import do
+  remote github: "skinnyjames/test", branch: "testing"
+end
+```
+
+Now, `hokusai-pocket install` will fetch and unpack this dependency into a folder called `compositions`
+
+We can automatically use it in our application via `Hokusai.deps`
+
+```ruby
+# Our local app.rb
+class App < Hokusai::Block
+  template do
+    child(Hokusai.deps.Test.MakeItRed) do
+      prop :content do
+        "Yeahhhhhh"
+      end
+    end
+  end
+end
+
+# Note we don't have to declare any font assets for rendering our dependency.
+# They are automatically loaded.
+Hokusai::Backend.run(App) do |config|
+  config.title = "Dependency Example"
+end
+```
+
+`hokusai-pocket run:target=app.rb` should read the manifests from `compositions/` and automatically load the dependencies into your application.

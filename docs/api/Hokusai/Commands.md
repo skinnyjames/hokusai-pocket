@@ -133,6 +133,27 @@ starts a GLSL shader.  Yields a [Commands::ShaderBegin](/api/Hokusai/Commands/Sh
 *  _y_ - y coordinate (Float)
 
 
+## #line(start_x, start_y, stop_x, stop_y) <Badge type="info" text="public" />
+
+<p>Draw a line</p>
+
+#### Arguments
+
+*  _start_x_ - starting x coordinate (Float)
+*  _start_y_ - starting y coordinate (Float)
+*  _stop_x_ - stopping x coordinate (Float)
+*  _stop_y_ - stopping y coordinate (Float)
+
+
+## #polyline(coords) <Badge type="info" text="public" />
+
+<p>Draw a polyline from an array of coordinates</p>
+
+#### Arguments
+
+*  _coords_ - an array containing a list of coords (Array([Float, Float)]))
+
+
 ## #text(content, x, y) <Badge type="info" text="public" />
 
 Draws text.  Yields a [Commands::Text](/api/Hokusai/Commands/Text)

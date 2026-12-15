@@ -9,6 +9,12 @@ Measures it's children and emits the width and height
 `
 * `computed :vertical, default: true
 `
+* `computed :justify, default: nil, convert: proc(&:to_sym)
+`
+* `computed :align, default: nil, convert: proc(&:to_sym)
+`
+* `computed :gap, default: nil, convert: proc(&:to_f)
+`
 
 
 
