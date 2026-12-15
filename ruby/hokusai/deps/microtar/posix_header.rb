@@ -1,7 +1,12 @@
 module Hokusai
   module Deps
+    # Internal: Class to extract an uncompressed tarball
+    #         Adapted for MRuby from Minitar's implementation
+    #         https://github.com/halostatue/minitar/blob/main/lib/minitar.rb
+    #
+    #
     class Microtar; end
-    # Public: Implements the POSIX tar header as a Ruby class. The structure of
+    # Internal: Implements the POSIX tar header as a Ruby class. The structure of
     # the POSIX tar header is:
     #
     # ```c

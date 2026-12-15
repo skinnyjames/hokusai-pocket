@@ -1,5 +1,6 @@
 module Hokusai
   module Deps
+    # Internal: Tracks manifests in a Graph
     class Registry
       attr_reader :manifests, :inverted
 

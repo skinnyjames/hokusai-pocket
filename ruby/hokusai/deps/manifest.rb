@@ -1,4 +1,5 @@
 module Hokusai
+  # Public: Contains all logic in fetching, loading, and managing remote dependencies
   module Deps; end
 end
 
@@ -9,7 +10,7 @@ require_relative "./microtar"
 
 module Hokusai
   module Deps
-    # Public: A class for evaluating a hokusai-pocket dependency manfiest
+    # Internal: A class for evaluating a hokusai-pocket dependency manfiest
     class Manifest
       def self.const_missing(name)
         sandbox = Hokusai::Deps::Sandbox

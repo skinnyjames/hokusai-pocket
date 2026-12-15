@@ -1,5 +1,7 @@
 module Hokusai
   module Deps
+    # Internal: Information about the dependency downloads
+    #           Emitted on each task resolution
     class OrchestrationInfo
       attr_reader :unblocked, :blocked, :building, :built, :active_sequences
 

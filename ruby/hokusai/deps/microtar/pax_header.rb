@@ -1,6 +1,6 @@
 module Hokusai
   module Deps
-    # Implements the PAX Extended Header as a Ruby class. The header consists of following
+    # Internal: Implements the PAX Extended Header as a Ruby class. The header consists of following
     # format:
     #
     # ```

@@ -3,32 +3,29 @@ require_relative "./microtar/pax_header"
 
 module Hokusai
   module Deps
-    # Public: Class to extract an uncompressed tarball
-    #         Adapted for MRuby from Minitar's implementation
-    #         https://github.com/halostatue/minitar/blob/main/lib/minitar.rb
     class Microtar
       # The base class for any Minitar error.
-      Error = Class.new(::StandardError)
+      class Error < ::StandardError; end
       # Raised when a wrapped data stream class is not seekable.
-      NonSeekableStream = Class.new(Error)
+      class NonSeekableStream < Error; end
       # The exception raised when operations are performed on a stream that has previously
       # been closed.
-      ClosedStream = Class.new(Error)
+      class ClosedStream < Error; end
       # The exception raised when a filename exceeds 256 bytes in length, the maximum
       # supported by the standard Tar format.
-      FileNameTooLong = Class.new(Error)
+      class FileNameTooLong < Error; end
       # The exception raised when a data stream ends before the amount of data expected in the
       # archive's PosixHeader.
-      UnexpectedEOF = Class.new(Error)
+      class UnexpectedEOF < Error; end
       # The exception raised when a file contains a relative path in secure mode (the default
       # for this version).
-      SecureRelativePathError = Class.new(Error)
+      class SecureRelativePathError < Error; end
       # The exception raised when an entry name cannot be safely written on the current
       # platform (for example, a name containing `:` on Windows, which may address an NTFS
       # alternate data stream).
-      UnsafeFileNameError = Class.new(Error)
+      class UnsafeFileNameError < Error; end
       # The exception raised when a file contains an invalid POSIX header.
-      InvalidTarStream = Class.new(Error)
+      class InvalidTarStream < Error; end
 
       class Reader
         include Enumerable

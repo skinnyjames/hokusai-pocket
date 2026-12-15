@@ -2,8 +2,18 @@ require_relative "./deps/manifest"
 
 module Hokusai
   module Deps
+    # Internal: A namespace that dependencies are loaded into
     module Sandbox; end
 
+    # Internal: A proxy class to refer to dependencies
+    #
+    # Examples
+    #
+    #   # dependency classes/constants are unrolled directly
+    #   Hokusai.deps.Sumi.Checkbox
+    #   # use + to unroll dependency modules
+    #   include +Hokusai.deps.Sumi.Animated
+    #
     class Proxy
       def initialize(mod)
         @mod = mod
@@ -27,6 +37,7 @@ module Hokusai
       end
     end
 
+    # Internal: Processes installed manifests, auto-registers exported assets, and loads dependencies into Hokusai::Deps::Sandbox
     class Loader
       def self.from(path = "Pocketfile")
         manifest = Manifest.new(path)
