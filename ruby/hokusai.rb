@@ -55,6 +55,7 @@ require_relative './hokusai/blocks/icon'
 require_relative './hokusai/blocks/dropdown'
 
 require_relative './hokusai/deps'
+require_relative './hokusai/automation'
 
 require_relative './patches'
 require_relative './build_templates'

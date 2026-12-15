@@ -20,11 +20,16 @@ module Hokusai::Automation
       end
 
       def status
-        @status ||= :wait
+        @status ||= :waiting
       end
 
       def request_id
-        @request_id ||= SecureRandom.uuid
+        @request_id ||= begin
+          random = 6
+          value = Random.rand(36**random)
+          id = value.to_s(36)
+          id.ljust(random, '0')[0...random]
+        end
       end
 
       def on_complete(&block)
@@ -55,7 +60,6 @@ module Hokusai::Automation
 
         false
       end
-
 
       def mouse_center(canvas, input)
         x = canvas.x + (canvas.width / 2)

@@ -21,7 +21,7 @@ module Hokusai::Automation
         return value if done?
       end
 
-      def execute(block, canvas, input)
+      def execute(blocks, canvas, input)
         return unless matches_block(blocks[0])
 
         self.value = blocks[0].send(method)

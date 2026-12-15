@@ -1400,8 +1400,9 @@ void hp_process_voice(mrb_state* mrb, hp_voice* voice, mrb_value app, int voicek
 }
 #endif
 
-int hp_backend_run(mrb_state* mrb, struct RClass* hokusai_module, mrb_value backend)
+int hp_backend_run(mrb_state* mrb, struct RClass* hokusai_module, mrb_value backend, mrb_value block)
 {
+  hp_running = true;
   hp_init_syms(mrb);
   textures = hashmap_new(sizeof(texture_cache), 0, 0, 0, texture_hash, texture_compare, texture_free, NULL);
   shaders = hashmap_new(sizeof(shader_cache), 0, 0, 0, shader_hash, shader_compare, shader_free, NULL);
@@ -1410,7 +1411,9 @@ int hp_backend_run(mrb_state* mrb, struct RClass* hokusai_module, mrb_value back
   if (mrb->exc) mrb_print_error(mrb);
 
   mrb_value on_reload = mrb_funcall(mrb, config, "on_reload_proc", 0, NULL);
-  mrb_value app = mrb_funcall_argv(mrb, backend, mrb_intern_lit(mrb, "app"), 0, NULL);
+  // mrb_value block = mrb_funcall_argv(mrb, backend, mrb_intern_lit(mrb, "app"), 0, NULL);
+  mrb_value app = mrb_funcall(mrb, block, "class", 0, NULL);
+
   if (mrb->exc) mrb_print_error(mrb);
 
   mrb_value worker = mrb_funcall(mrb, mrb_obj_value(hokusai_module), "worker", 0, NULL);
@@ -1448,6 +1451,8 @@ int hp_backend_run(mrb_state* mrb, struct RClass* hokusai_module, mrb_value back
   bool use_voice = mrb_bool(mrb_funcall(mrb, config, "voice", 0, NULL));
   bool use_speech = mrb_bool(mrb_funcall(mrb, config, "speech", 0, NULL));
   bool use_accessibilty = mrb_bool(mrb_funcall(mrb, config, "voice_accessibility", 0, NULL));
+  bool automated = mrb_bool(mrb_funcall(mrb, config, "automated", 0, NULL));
+  mrb_value automation_mod = mrb_obj_value(mrb_module_get_under(mrb, hokusai_module, "Automation"));
   bool resize = false;
   if (use_touch) mrb_funcall(mrb, input, "support_touch!", 0, NULL);
 
@@ -1481,10 +1486,16 @@ if (use_speech)
 
   struct RClass* hokusai_backend = mrb_class_get_under(mrb, hokusai_module, "Backend");
   mrb_funcall(mrb, mrb_obj_value(hokusai_backend), "load_dependency_assets", 0, NULL);
-  mrb_value block = mrb_funcall_argv(mrb, app, mrb_intern_lit(mrb, "mount"), 0, NULL);
+  // mrb_value block = mrb_funcall_argv(mrb, app, mrb_intern_lit(mrb, "mount"), 0, NULL);
   mrb_value after_load_proc = mrb_funcall_argv(mrb, config, mrb_intern_lit(mrb, "after_load_cb"), 0, NULL);
   if(!mrb_nil_p(after_load_proc)) mrb_funcall_argv(mrb, after_load_proc, mrb_intern_lit(mrb, "call"), 0, NULL);
-
+  mrb_value automation_driver = mrb_nil_value();
+  if (automated)
+  {
+    automation_driver = mrb_funcall(mrb, config, "automation_driver", 0, NULL);
+    mrb_funcall(mrb, automation_driver, "serve", 0, NULL);
+  }
+  
   // SetTraceLogLevel(LOG_ERROR); 
   while(!WindowShouldClose() && hp_running)
   {
@@ -1542,13 +1553,14 @@ if (use_speech)
       mrb_value canvas = mrb_obj_new(mrb, canvas_class, 4, ccargs);
 
       ClearBackground(RAYWHITE);
-        mrb_value pargs[2] = {block, input};
-        mrb_value painter = mrb_obj_new(mrb, painter_class, 2, pargs);
+        mrb_value pargs[3] = {block, input, automation_driver};
+        mrb_value painter = mrb_obj_new(mrb, painter_class, 3, pargs);
         if (mrb->exc) mrb_print_error(mrb);
 
         mrb_value render_args[] = {canvas, mrb_bool_value(resize)};
         f_log(F_LOG_FINE, "render");
         mrb_funcall_argv(mrb, painter, mrb_intern_lit(mrb, "render"), 2, render_args);
+        if (automated) mrb_funcall(mrb, automation_driver, "tick", 0, NULL);
 
         if (draw_fps)
         {

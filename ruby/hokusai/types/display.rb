@@ -36,7 +36,7 @@ module Hokusai
     #
     # Examples
     #
-    #   Hokuasi::Outline.convert("1.0,0.0,1.0,0.0")
+    #   Hokusai::Outline.convert("1.0,0.0,1.0,0.0")
     #   # Hokusai::Outline(@top = 1.0, @right = 0.0, @bottom = 1.0, @left = 0.0)
     #
     # Returns Hokusai::Outline
@@ -118,7 +118,7 @@ module Hokusai
     #
     # Examples
     #
-    #   Hokuasi::Padding.convert("22,22,22,22")
+    #   Hokusai::Padding.convert("22,22,22,22")
     #   # Hokusai::Padding(@top = 22, @right = 22, @bottom = 22, @left = 22)
     #
     # Returns Hokusai::Padding
@@ -287,7 +287,7 @@ module Hokusai
     #
     # Examples
     #
-    #   Hokuasi::Color.convert("22,22,22,22")
+    #   Hokusai::Color.convert("22,22,22,22")
     #   # Hokusai::Padding(@red = 22, @green = 22, @blue = 22, @alpha = 22)
     #
     # Returns Hokusai::Padding

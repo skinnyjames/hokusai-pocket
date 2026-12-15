@@ -47,7 +47,7 @@ module Hokusai::Automation
           end
         rescue Automation::Error => ex
           keys.clear
-          self.exeception = ex
+          self.exception = ex
           
           done!
         end
@@ -63,14 +63,14 @@ module Hokusai::Automation
             if hml_key = CODE_TO_HML_KEY[key]
               key_group << hml_key
             else
-              raise Automation::Exception.new("Error translating key to HmlInput: #{key} not found")
+              raise Automation::Error.new("Error translating key to HmlInput: #{key} not found")
             end
           end
         else
-          if hml_key CODE_TO_HML_KEY[decode_key]
+          if hml_key = CODE_TO_HML_KEY[decode_key]
             key_group << hml_key
           else
-            raise Automation::Exception.new("Error translating key to HmlInput: #{key} not found")
+            raise Automation::Error.new("Error translating key to HmlInput: #{key} not found")
           end
         end
 

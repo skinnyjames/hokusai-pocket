@@ -9,46 +9,6 @@ require_relative "./microtar"
 
 module Hokusai
   module Deps
-    # class RubyResolver
-    #   def self.write_to_file(path, filename)
-    #     File.open(filename, "w") { |io| io << new(path).code }
-    #   end
-
-    #   def initialize(file_path, document = File.read(file_path), seen = {})
-    #     @file_path = File.expand_path(file_path)
-    #     @document = document
-    #     @seen = seen
-    #     @seen[@file_path] = true
-    #   end
-
-    #   def code
-    #     substitute_paths!
-    #     resolve_imports!
-    #     @document
-    #   end
-
-    #   private
-
-    #   def substitute_paths!
-    #     @document = @document
-    #       .gsub(/\b__dir__\b/, File.dirname(@file_path).inspect)
-    #       .gsub(/\b__FILE__\b/, @file_path.inspect)
-    #   end
-
-    #   def resolve_imports!
-    #     dir = File.dirname(@file_path)
-
-    #     @document = @document.gsub(/require_relative\s+["']([^"']+)["']/) do
-    #       rel = $1
-    #       rel = "#{rel}.rb" unless rel.end_with?(".rb")
-    #       resolved = File.expand_path(rel, dir)
-
-    #       # require_relative loads a file once
-    #       @seen[resolved] ? "" : RubyResolver.new(resolved, File.read(resolved), @seen).code
-    #     end
-    #   end
-    # end
-
     # Public: A class for evaluating a hokusai-pocket dependency manfiest
     class Manifest
       def self.const_missing(name)
@@ -159,7 +119,7 @@ module Hokusai
       # Public: Initialize a manifest
       # 
       # path - the path to this module's manifest relative to the project root
-      # from - the dependent source for this module,
+      # from - the dependent source for this module
       def initialize(path = "Pocketfile", from: nil, registry: nil, lock: nil)
         @path = path
         @from = from
@@ -319,9 +279,6 @@ module Hokusai
                 end
               end
 
-              # res.body is a tar.gz
-              # unpack.
-              # we unpack according to name?
               parse
             ensure
               @pending -= 1

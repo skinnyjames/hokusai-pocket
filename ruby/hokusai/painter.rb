@@ -27,11 +27,12 @@ module Hokusai
   #           Used by the C/MRuby backend
   class Painter
     attr_reader :root, :input, :before_render, :after_render,
-                :events
+                :events, :driver
 
-    def initialize(root, input)
+    def initialize(root, input, automation_driver = nil)
       state = CursorState.new
 
+      @driver = automation_driver
       @root = root
       @input = input
       @events = {
@@ -48,6 +49,12 @@ module Hokusai
       }
 
       add_touch_events(events, input, state) unless input.touch.nil?
+
+      if automation_driver
+        on_before_render do |blocks, canvas, input|
+          automation_driver.process(blocks, canvas, input)
+        end
+      end
     end
 
     def add_touch_events(events, input, state)

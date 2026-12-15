@@ -1,4 +1,5 @@
 module Hokusai::Automation
+  # Public: Represents a selector for a [Hokusai::Node] by AST selector (type/id/classes)
   class Selector
     attr_reader :node, :id, :class_list
 
@@ -8,6 +9,11 @@ module Hokusai::Automation
       @class_list = classes || []
     end
 
+    # Public: Does this selector match the provided Hokusai::Block?
+    #
+    # block - a [Hokusai::Block](/api/Hokusai/Block)
+    #
+    # Returns boolean
     def matches(block)
       if portal = block.node.portal
         ast = portal.ast
@@ -24,6 +30,9 @@ module Hokusai::Automation
       false
     end
 
+    # Public: Convert this selector to string
+    #
+    # Returns a string representation of selector
     def to_s(str = "")
       classes_string = nil
 

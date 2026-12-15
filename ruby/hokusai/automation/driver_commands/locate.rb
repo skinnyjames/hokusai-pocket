@@ -19,11 +19,12 @@ module Hokusai::Automation
 
         return ::Hokusai::Automation::Error.new("No matches found") if matches.empty?
 
-        matches.last
+        matches.size == 1 ? matches.first : matches
       end
 
       def selectors
         @selectors ||= Converters::SelectorConverter.parse_selectors(state[:selector])
+        @selectors
       end
 
       def execute(blocks, canvas, input)
