@@ -1076,6 +1076,15 @@ mrb_value on_get_monitor_size(mrb_state* mrb, mrb_value self)
   return ary;
 }
 
+mrb_value on_screenshot(mrb_state* mrb, mrb_value self)
+{
+  const char* path;
+  mrb_get_args(mrb, "z", &path);
+  rlDrawRenderBatchActive();
+  TakeScreenshot(path);
+  return mrb_nil_value();
+}
+
 void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
 {
   /* Top level callbacks */
@@ -1087,6 +1096,9 @@ void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
 
   struct RProc* set_window_pos_proc = mrb_proc_new_cfunc(mrb, on_set_window_pos);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_window_position"), 0, NULL, mrb_obj_value(set_window_pos_proc));
+
+  struct RProc* take_screenshot = mrb_proc_new_cfunc(mrb, on_screenshot);
+  mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_screenshot"), 0, NULL, mrb_obj_value(take_screenshot));
 
   struct RProc* get_monitor_size_proc = mrb_proc_new_cfunc(mrb, on_get_monitor_size);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_monitor_size"), 0, NULL, mrb_obj_value(get_monitor_size_proc));

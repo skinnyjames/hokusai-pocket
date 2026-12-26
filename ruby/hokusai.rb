@@ -189,6 +189,14 @@ module Hokusai
     @on_restore_window = block
   end
 
+  def self.screenshot(path)
+    @on_screenshot&.call(path)
+  end
+
+  def self.on_screenshot(&block)
+    @on_screenshot = block
+  end
+
   # Public: Restores the current window
   #
   # Returns nothing
