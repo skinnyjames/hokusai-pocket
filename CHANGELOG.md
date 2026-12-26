@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.1
+
+### Added
+
+* Adds `Hokusai.screenshot(path)`
+
+### Bugfix
+
+* Don't swallow exceptions from `hokusai-pocket run`
+* Automation
+  * adds missing mousedown command
+  * fixes missing behavior for selector conversion
+  * throws if client response is nil
+  * fixes uppercase keys in send_keys
+  * send_keys waits until all keys are processed before responding
+
 ## 0.11.0
 
 ### Added
