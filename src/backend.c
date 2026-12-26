@@ -1480,7 +1480,7 @@ if (use_speech)
   SetExitKey(KEY_NULL); 
 
   SetTargetFPS(fps);
-  if (audio) {
+  if (audio && !IsAudioDeviceReady()) {
     InitAudioDevice();
   }
 
@@ -1533,8 +1533,14 @@ if (use_speech)
     if (speech) hp_process_speech(mrb, speech);
 #endif
     f_log(F_LOG_DEBUG, "processed audio frame");
-      // f_log(F_LOG_DEBUG, "proces input");
-      hp_process_input(mrb, input, use_touch);
+      if (automated)
+      {
+        mrb_funcall(mrb, input, "idle!", 0, NULL);
+      }
+      else
+      {
+        hp_process_input(mrb, input, use_touch);
+      }
       int render_width = GetScreenWidth();
       int render_height = GetScreenHeight();
 
@@ -1583,7 +1589,7 @@ if (use_speech)
   if (speech) hp_speech_free(speech);
   if (voice) hp_voice_free(voice);
 #endif
-  if (audio) CloseAudioDevice();
+  if (audio && IsAudioDeviceReady()) CloseAudioDevice();
   hashmap_free(textures);
   hashmap_free(shaders);
   return 0;
