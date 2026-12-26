@@ -74,7 +74,8 @@ module Hokusai
       "mousedown"  => DriverCommands::TriggerMouseDown,
       "mousemove"  => DriverCommands::TriggerMouseMove,
       "mousewheel" => DriverCommands::TriggerMouseWheel,
-      "keyboard"   => DriverCommands::TriggerKeyboard
+      "keyboard"   => DriverCommands::TriggerKeyboard,
+      "tap"        => DriverCommands::TriggerTap,
     }
   end
 end
