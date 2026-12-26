@@ -63,7 +63,8 @@ module Hokusai
         @socket.write({ "command" => command, "data" => data }.to_json + "\n")
         Log.debug { "Sent / Reading response"}
         response = read
-
+        
+        raise Automation::Error.new("#{command} timed out after #{timeout}s: #{data}") if response.nil?
         raise Automation::Error.new(response["error"].to_s) if response.key?("error")
 
         response["value"]
@@ -204,7 +205,12 @@ module Hokusai
           when :pending
             if result = driver.results[data[:request]]
               _, value = result
-              respond(conn, { value: value })
+              if value.is_a?(Automation::Error)
+                respond(conn, { error: value.message })
+              else
+                respond(conn, { value: value })
+              end
+
               data[:status] = :wait
               data[:response] = nil
               data[:buffer] = ""

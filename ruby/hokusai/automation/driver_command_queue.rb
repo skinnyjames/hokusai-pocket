@@ -45,13 +45,20 @@ module Hokusai::Automation
 
       command = commands[0]
 
+      if @mouse_pos
+        input.mouse.pos = @mouse_pos.dup
+      end
+
       # wait for the start of the render loop
       # 
       # if there is no parent, execute the command
       return if !blocks[1].nil? && command.waiting?
 
       command.pending! if command.waiting?
-      command.execute(blocks, canvas, input)
+      if mouse_pos = command.execute(blocks, canvas, input)
+        Log.info { mouse_pos.inspect } if mouse_pos.is_a?(Hokusai::Vec2)
+        @mouse_pos = mouse_pos if mouse_pos.is_a?(Hokusai::Vec2)
+      end
     end
   end
 end

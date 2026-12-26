@@ -6,7 +6,12 @@ module Hokusai
         attr_reader :uuid, :client
 
         def self.locate(selector, client)
-          value = client.make_request("locate", { selector: selector })
+          value = client.make_request("locate", { selector: selector }).first
+
+          if value.nil?
+            raise Hokusai::Automation::Error.new("No match found for #{selector}")
+          end
+
           new(value, client)
         end
 
@@ -33,6 +38,10 @@ module Hokusai
             client.make_request("click", {uuid: uuid, button: button})
           end
 
+          define_method("#{type}_mousedown") do
+            client.make_request("mousedown", {uuid: uuid, button: button})
+          end
+
           define_method("#{type}_mouseup") do
             client.make_request("mouseup", {uuid: uuid, button: button})
           end
@@ -43,6 +52,10 @@ module Hokusai
         # Returns nothing
         def click
           left_click
+        end
+
+        def mousedown
+          left_mousedown
         end
 
         # Public: Sends a left mouseup command to this block
@@ -66,8 +79,8 @@ module Hokusai
         # name - the method to invoke
         #
         # Returns the return value of the method
-        def invoke(name)
-          client.make_request("invoke", {uuid: uuid, method: name})
+        def invoke(name, *args)
+          client.make_request("invoke", {uuid: uuid, method: name, args: args})
         end
 
         # Public: Hover over this block

@@ -90,12 +90,11 @@ module Hokusai::Automation
     #
     # Returns Array(Symbol | Array(Symbol))
     def self.decode(str)
-      parts = str.split("")
+      parts = chars(str)
       keys = []
       prog = []
 
       while part = parts.shift
-
         if key = REVERSE_KEYS[part]
           if key == :null
             keys << prog
@@ -126,6 +125,7 @@ module Hokusai::Automation
       when Symbol
         self[key]
       when Array
+        p key
         key = key.map do |e|
           if e.is_a?(Symbol)
             self[e]
@@ -139,6 +139,26 @@ module Hokusai::Automation
       else
         key.to_s
       end
+    end
+
+
+    def self.chars(str)
+      out = []
+      i = 0
+
+      while i < str.bytesize
+        byte = str.getbyte(i)
+        len = if byte < 0x80 then 1
+              elsif byte < 0xE0 then 2
+              elsif byte < 0xF0 then 3
+              else 4
+              end
+
+        out << str.byteslice(i, len)
+        i += len
+      end
+
+      out
     end
   end
 end

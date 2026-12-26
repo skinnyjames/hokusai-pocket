@@ -23,6 +23,11 @@ module Hokusai
   #           populated by the MRuby/Raylib backend.
   #           Should not need to use this directly.
   class Keyboard
+    MODIFIERS = [
+      :left_shift, :right_shift, :left_control, :right_control,
+      :left_super, :right_super, :left_alt, :right_alt
+    ]
+
     attr_accessor :shift, :control, :super, :alt
     attr_reader :keys, :pressed, :released, :down
 
@@ -70,9 +75,9 @@ module Hokusai
     def symbol(type = :pressed)
       case type
       when :pressed
-        pressed[0]&.[](:symbol)
+        primary(pressed)&.dig(:symbol)
       when :down
-        down[0]&.[](:symbol)
+        primary(down)&.dig(:symbol)
       end
     end
 
@@ -85,14 +90,18 @@ module Hokusai
     #   
     # Returns Symbol
     def code
-      pressed[0]&.[](:code)
+      primary(pressed)&.dig(:code)
     end
 
     # Internal: The char of the presed key
     # 
     # Returns String
     def char
-      pressed[0]&.[](:char)
+      primary(pressed)&.dig(:char)
+    end
+
+    def primary(list)
+      list.find { |key| !MODIFIERS.include?(key[:symbol]) } || list[0]
     end
 
     def ctrl
@@ -109,7 +118,6 @@ module Hokusai
       @super = false
       @alt = false
     end
-
 
     def key_is_letter?(symbol)
       symbol == :a || symbol == :b || symbol == :c || symbol == :d ||
