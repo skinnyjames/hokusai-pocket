@@ -52,7 +52,12 @@ module Hokusai
 
       # Public: alias for block
       def blocks(selector)
-        Client::Block.locate(selector, self)
+        blocks = Client::Block.locate_all(selector, self)
+        if block_given?
+          yield blocks
+        else
+          blocks
+        end
       end
     end
   end

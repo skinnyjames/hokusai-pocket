@@ -144,21 +144,21 @@ module Hokusai
     #
     # Returns Symbol
     def symbol
-      down[0]&.[](:symbol)
+      @keyboard.primary(down)&.dig(:symbol)
     end
 
     # Public: the key code
     # 
     # Returns Integer
     def code
-      down[0]&.[](:code)
+      @keyboard.primary(down)&.dig(:code)
     end
 
     # Public: the character
     # 
     # Returns String
     def char
-      down[0]&.[](:char)
+      @keyboard.primary(down)&.dig(:char)
     end
 
     def capture(block, _)
@@ -177,21 +177,7 @@ module Hokusai
     #
     # Returns Symbol
     def key
-      pressed[0]&.[](:symbol)
-    end
-
-    # Public: the key code
-    # 
-    # Returns Integer
-    def code
-      pressed[0]&.[](:code)
-    end
-
-    # Public: the character
-    # 
-    # Returns String
-    def char
-      pressed[0]&.[](:char)
+      symbol(:pressed)
     end
 
     def capture(block, _)

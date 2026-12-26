@@ -580,6 +580,11 @@ module Hokusai
   #           populated by the MRuby/Raylib backend.
   #           Should not need to use this directly.
   class Keyboard
+    MODIFIERS = [
+      :left_shift, :right_shift, :left_control, :right_control,
+      :left_super, :right_super, :left_alt, :right_alt
+    ]
+
     attr_accessor :shift, :control, :super, :alt
     attr_reader :keys, :pressed, :released, :down
 
@@ -627,9 +632,9 @@ module Hokusai
     def symbol(type = :pressed)
       case type
       when :pressed
-        pressed[0]&.[](:symbol)
+        primary(pressed)&.dig(:symbol)
       when :down
-        down[0]&.[](:symbol)
+        primary(down)&.dig(:symbol)
       end
     end
 
@@ -642,14 +647,18 @@ module Hokusai
     #   
     # Returns Symbol
     def code
-      pressed[0]&.[](:code)
+      primary(pressed)&.dig(:code)
     end
 
     # Internal: The char of the presed key
     # 
     # Returns String
     def char
-      pressed[0]&.[](:char)
+      primary(pressed)&.dig(:char)
+    end
+
+    def primary(list)
+      list.find { |key| !MODIFIERS.include?(key[:symbol]) } || list[0]
     end
 
     def ctrl
@@ -666,7 +675,6 @@ module Hokusai
       @super = false
       @alt = false
     end
-
 
     def key_is_letter?(symbol)
       symbol == :a || symbol == :b || symbol == :c || symbol == :d ||
@@ -801,6 +809,30 @@ module Hokusai
       @touch ||= Touch.new
 
       self
+    end
+
+    def idle!
+      keyboard.reset
+      KEY_CODES.each_key { |key| keyboard.set(key, false) }
+
+      [mouse.left, mouse.middle, mouse.right].each do |button|
+        button.clicked = false
+        button.released = false
+        button.down = false
+        button.up = true
+      end
+
+      unless @idled
+        mouse.pos.x = -1.0
+        mouse.pos.y = -1.0
+        @idled = true
+      end
+
+      mouse.scroll = 0.0
+      mouse.delta.x = 0.0
+      mouse.delta.y = 0.0
+
+      touch&.set(0)
     end
 
     # Internal: Keyboard input
@@ -1506,7 +1538,7 @@ module Hokusai
 
             if key_prop.value.method.is_a?(Proc)
               ast.loop.proxy.value = value
-              key = key_ctx.instance_eval(&key_prop.value.method)
+              key = utarget.instance_eval(&key_prop.value.method)
             elsif key_prop.value.args.size > 0
               key = key_ctx.send_target(utarget, key_prop.value)
             elsif key_ctx.table[key_prop.value.method]
@@ -4513,21 +4545,21 @@ module Hokusai
     #
     # Returns Symbol
     def symbol
-      down[0]&.[](:symbol)
+      @keyboard.primary(down)&.dig(:symbol)
     end
 
     # Public: the key code
     # 
     # Returns Integer
     def code
-      down[0]&.[](:code)
+      @keyboard.primary(down)&.dig(:code)
     end
 
     # Public: the character
     # 
     # Returns String
     def char
-      down[0]&.[](:char)
+      @keyboard.primary(down)&.dig(:char)
     end
 
     def capture(block, _)
@@ -4546,21 +4578,7 @@ module Hokusai
     #
     # Returns Symbol
     def key
-      pressed[0]&.[](:symbol)
-    end
-
-    # Public: the key code
-    # 
-    # Returns Integer
-    def code
-      pressed[0]&.[](:code)
-    end
-
-    # Public: the character
-    # 
-    # Returns String
-    def char
-      pressed[0]&.[](:char)
+      symbol(:pressed)
     end
 
     def capture(block, _)
@@ -13440,12 +13458,11 @@ module Hokusai::Automation
     #
     # Returns Array(Symbol | Array(Symbol))
     def self.decode(str)
-      parts = str.split("")
+      parts = chars(str)
       keys = []
       prog = []
 
       while part = parts.shift
-
         if key = REVERSE_KEYS[part]
           if key == :null
             keys << prog
@@ -13476,6 +13493,7 @@ module Hokusai::Automation
       when Symbol
         self[key]
       when Array
+        p key
         key = key.map do |e|
           if e.is_a?(Symbol)
             self[e]
@@ -13489,6 +13507,26 @@ module Hokusai::Automation
       else
         key.to_s
       end
+    end
+
+
+    def self.chars(str)
+      out = []
+      i = 0
+
+      while i < str.bytesize
+        byte = str.getbyte(i)
+        len = if byte < 0x80 then 1
+              elsif byte < 0xE0 then 2
+              elsif byte < 0xF0 then 3
+              else 4
+              end
+
+        out << str.byteslice(i, len)
+        i += len
+      end
+
+      out
     end
   end
 end
@@ -13736,6 +13774,10 @@ module Hokusai::Automation
         state[:method]
       end
 
+      def args
+        state[:args]
+      end
+
       def initialize(hash)
         @value = nil
 
@@ -13749,7 +13791,7 @@ module Hokusai::Automation
       def execute(blocks, canvas, input)
         return unless matches_block(blocks[0])
 
-        self.value = blocks[0].send(method)
+        self.value = blocks[0].send(method, *args)
 
         done!
       end   
@@ -13806,6 +13848,39 @@ module Hokusai::Automation
   end
 end
 
+class StringScanner
+  def initialize(str)
+    @match = nil
+    @str = str
+  end
+
+  def scan(pattern)
+    @match = @str.match(pattern)
+    if @match
+      @str = @str[(@match[0].length)...@str.length]
+      @match[0]
+    else
+      nil
+    end
+  end
+
+  def [](capture_group)
+    @match[capture_group]
+  end
+
+  def terminate
+    @terminated = true
+  end
+
+  def rest
+    @str
+  end
+
+  def eos?
+    @str.nil? || @str == '' || @terminated
+  end
+end
+
 module Hokusai::Automation
   module Converters
     # Internal: parses a selector string into a Hokusai::Automation::Selector
@@ -13824,7 +13899,6 @@ module Hokusai::Automation
             id = scan_id(scanner)
             classes = scan_classes(scanner)
             final << Selector.new(node, id, classes)
-
             scan_space(scanner)
           elsif id = scan_id(scanner)
             classes = scan_classes(scanner)
@@ -13838,7 +13912,7 @@ module Hokusai::Automation
           else
             scanner.terminate
 
-            if scanner.rest.empty?
+            if scanner.rest&.empty?
               scanner.terminate
             else
               raise Automation::Error.new("Error Scanning: Improperly formatted selector: #{scanner.rest}")
@@ -13853,21 +13927,25 @@ module Hokusai::Automation
 
       def self.scan_id(scanner)
         return if scanner.eos?
-        scanner.scan(/^\#([A-Za-z0-9-_]+)/)
-        scanner&.[](1)
+        if match = scanner.scan(/^\#[A-Za-z0-9-_]+/)
+          match[1..-1]
+        end
       end
 
       def self.scan_classes(scanner)
         return if scanner.eos?
-        scanner.scan(/(^(\.[A-Za-z0-9-_]+)+)/)
-        scanner&.[](1)&.[](1..-1)&.split(".")
+        if match = scanner.scan(/^(\.[A-Za-z0-9-_]+)+/)
+          match.split(".").reject!(&:empty?)
+        end        
       end
 
       def self.scan_node(scanner)
+        return if scanner.eos?
         scanner.scan(/^[A-Za-z0-9-_]+/)
       end
 
       def self.scan_space(scanner)
+        return if scanner.eos?
         scanner.scan(/\s*/)
       end
     end
@@ -13891,9 +13969,9 @@ module Hokusai::Automation
         
         done!
 
-        return ::Hokusai::Automation::Error.new("No matches found") if matches.empty?
+        # return ::Hokusai::Automation::Error.new("No matches found for #{state[:selector]}") if matches.empty?
 
-        matches.size == 1 ? matches.first : matches
+        matches
       end
 
       def selectors
@@ -13904,13 +13982,13 @@ module Hokusai::Automation
       def execute(blocks, canvas, input)
         if selector = selectors.shift
           if selector.matches(blocks[0])
-            Log.debug {"Location match! #{selector}" }
+            Log.debug {"Location match! #{selector} #{blocks[0].class}" }
 
             portal = blocks[0].node.portal
             
             Log.debug { "uuid: #{portal.uuid.to_s}" }
 
-            matches << portal.uuid.to_s
+            matches << portal.uuid.to_s if selectors.empty?
 
             selectors.unshift(selector) if selectors.empty?
           else
@@ -13942,11 +14020,10 @@ module Hokusai::Automation
       end
 
       def on_complete
-        if keys.empty?
-          done!
-        end
+        return false unless keys.empty?
 
-        return exception || true
+        done!
+        exception || true
       end
 
       def execute(blocks, canvas, input)
@@ -13954,10 +14031,14 @@ module Hokusai::Automation
 
         Log.info { "Trigger keypress on #{blocks[0].class}" }
 
-        decode_key = keys.shift
+        unless @clicked
+          mouse_center(canvas, input)
+          input.mouse.left.clicked = true
+          @clicked = true
+          return
+        end
 
-        mouse_center(canvas, input)
-        input.mouse.left.clicked = true
+        decode_key = keys.shift
 
         begin
           key_results = to_hml_keygroup(decode_key)
@@ -13969,7 +14050,7 @@ module Hokusai::Automation
 
             input.keyboard.set(key, true)
           end
-        rescue Automation::Error => ex
+        rescue ::Hokusai::Automation::Error => ex
           keys.clear
           self.exception = ex
           
@@ -13985,16 +14066,24 @@ module Hokusai::Automation
         when Array
           decode_key.each do |key|
             if hml_key = CODE_TO_HML_KEY[key]
-              key_group << hml_key
+              if key =~ /[A-Z]/
+                key_group << :left_shift
+              end
+                key_group << hml_key
+              # end
             else
-              raise Automation::Error.new("Error translating key to HmlInput: #{key} not found")
+              raise ::Hokusai::Automation::Error.new("Error translating key to HmlInput: #{key} not found")
             end
           end
         else
           if hml_key = CODE_TO_HML_KEY[decode_key]
-            key_group << hml_key
+            if decode_key =~ /[A-Z]/
+              key_group << :left_shift
+            end
+              key_group << hml_key
+            # end
           else
-            raise Automation::Error.new("Error translating key to HmlInput: #{key} not found")
+            raise ::Hokusai::Automation::Error.new("Error translating key to HmlInput: #{key} not found")
           end
         end
 
@@ -14128,6 +14217,8 @@ module Hokusai::Automation
           mouse_center(canvas, input)
 
           done!
+
+          return input.mouse.pos
         end
       end
     end
@@ -14155,11 +14246,12 @@ module Hokusai::Automation
     class TriggerMouseDrag < Base
       include MouseMethods
 
-      attr_accessor :dragging, :cursory_y, :button
+      attr_accessor :dragging, :cursor_y, :cursor_x, :button
 
       def initialize(hash)
         @dragging = false
-        @cursory_y = 0.0
+        @cursor_y = 0.0
+        @cursor_x = 0.0
         @button = 0
 
         super
@@ -14170,11 +14262,11 @@ module Hokusai::Automation
       end
 
       def x
-        state[:x]
+        state[:x].to_f
       end
 
       def y
-        state[:y]
+        state[:y].to_f
       end
 
       def on_complete
@@ -14188,18 +14280,19 @@ module Hokusai::Automation
           local_x = x || canvas.x + (canvas.width / 2.0)
           local_y = y || canvas.y + (canvas.height / 2.0)
 
-          if cursor_y < local_y && dragging
+          if (cursor_y < local_y || cursor_x < local_x) && dragging
             trigger_mouse(input, down: true)
-            mouse_move(local_x, cursor_y, input)
+            mouse_move(cursor_x, cursor_y, input)
 
-            self.cursor_y += 2.0
+            @cursor_y += 2.0 if cursor_y < local_y
+            @cursor_x += 2.0 if cursor_x < local_x
           elsif !dragging
             trigger_mouse(input, clicked: true)
 
             self.dragging = true
           else
             self.dragging = false
-            
+
             done!
           end
         end
@@ -14280,13 +14373,20 @@ module Hokusai::Automation
 
       command = commands[0]
 
+      if @mouse_pos
+        input.mouse.pos = @mouse_pos.dup
+      end
+
       # wait for the start of the render loop
       # 
       # if there is no parent, execute the command
       return if !blocks[1].nil? && command.waiting?
 
       command.pending! if command.waiting?
-      command.execute(blocks, canvas, input)
+      if mouse_pos = command.execute(blocks, canvas, input)
+        Log.info { mouse_pos.inspect } if mouse_pos.is_a?(Hokusai::Vec2)
+        @mouse_pos = mouse_pos if mouse_pos.is_a?(Hokusai::Vec2)
+      end
     end
   end
 end
@@ -14477,12 +14577,11 @@ module Hokusai::Automation
     #
     # Returns Array(Symbol | Array(Symbol))
     def self.decode(str)
-      parts = str.split("")
+      parts = chars(str)
       keys = []
       prog = []
 
       while part = parts.shift
-
         if key = REVERSE_KEYS[part]
           if key == :null
             keys << prog
@@ -14513,6 +14612,7 @@ module Hokusai::Automation
       when Symbol
         self[key]
       when Array
+        p key
         key = key.map do |e|
           if e.is_a?(Symbol)
             self[e]
@@ -14526,6 +14626,26 @@ module Hokusai::Automation
       else
         key.to_s
       end
+    end
+
+
+    def self.chars(str)
+      out = []
+      i = 0
+
+      while i < str.bytesize
+        byte = str.getbyte(i)
+        len = if byte < 0x80 then 1
+              elsif byte < 0xE0 then 2
+              elsif byte < 0xF0 then 3
+              else 4
+              end
+
+        out << str.byteslice(i, len)
+        i += len
+      end
+
+      out
     end
   end
 end
@@ -14650,7 +14770,12 @@ module Hokusai
         attr_reader :uuid, :client
 
         def self.locate(selector, client)
-          value = client.make_request("locate", { selector: selector })
+          value = client.make_request("locate", { selector: selector }).first
+
+          if value.nil?
+            raise Hokusai::Automation::Error.new("No match found for #{selector}")
+          end
+
           new(value, client)
         end
 
@@ -14677,6 +14802,10 @@ module Hokusai
             client.make_request("click", {uuid: uuid, button: button})
           end
 
+          define_method("#{type}_mousedown") do
+            client.make_request("mousedown", {uuid: uuid, button: button})
+          end
+
           define_method("#{type}_mouseup") do
             client.make_request("mouseup", {uuid: uuid, button: button})
           end
@@ -14687,6 +14816,10 @@ module Hokusai
         # Returns nothing
         def click
           left_click
+        end
+
+        def mousedown
+          left_mousedown
         end
 
         # Public: Sends a left mouseup command to this block
@@ -14710,8 +14843,8 @@ module Hokusai
         # name - the method to invoke
         #
         # Returns the return value of the method
-        def invoke(name)
-          client.make_request("invoke", {uuid: uuid, method: name})
+        def invoke(name, *args)
+          client.make_request("invoke", {uuid: uuid, method: name, args: args})
         end
 
         # Public: Hover over this block
@@ -14812,7 +14945,12 @@ module Hokusai
 
       # Public: alias for block
       def blocks(selector)
-        Client::Block.locate(selector, self)
+        blocks = Client::Block.locate_all(selector, self)
+        if block_given?
+          yield blocks
+        else
+          blocks
+        end
       end
     end
   end
@@ -14883,7 +15021,8 @@ module Hokusai
         @socket.write({ "command" => command, "data" => data }.to_json + "\n")
         Log.debug { "Sent / Reading response"}
         response = read
-
+        
+        raise Automation::Error.new("#{command} timed out after #{timeout}s: #{data}") if response.nil?
         raise Automation::Error.new(response["error"].to_s) if response.key?("error")
 
         response["value"]
@@ -15024,7 +15163,12 @@ module Hokusai
           when :pending
             if result = driver.results[data[:request]]
               _, value = result
-              respond(conn, { value: value })
+              if value.is_a?(Automation::Error)
+                respond(conn, { error: value.message })
+              else
+                respond(conn, { value: value })
+              end
+
               data[:status] = :wait
               data[:response] = nil
               data[:buffer] = ""
@@ -15127,6 +15271,7 @@ module Hokusai
       "mouseup"    => DriverCommands::TriggerMouseUp,
       "drag"       => DriverCommands::TriggerMouseDrag,
       "hover"      => DriverCommands::TriggerMouseHover,
+      "mousedown"  => DriverCommands::TriggerMouseDown,
       "mousemove"  => DriverCommands::TriggerMouseMove,
       "mousewheel" => DriverCommands::TriggerMouseWheel,
       "keyboard"   => DriverCommands::TriggerKeyboard
@@ -16291,6 +16436,14 @@ module Hokusai
   # **Backend:** Provides the window restore callback
   def self.on_restore_window(&block)
     @on_restore_window = block
+  end
+
+  def self.screenshot(path)
+    @on_screenshot&.call(path)
+  end
+
+  def self.on_screenshot(&block)
+    @on_screenshot = block
   end
 
   # Public: Restores the current window

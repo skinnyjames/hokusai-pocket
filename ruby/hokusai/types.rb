@@ -26,6 +26,30 @@ module Hokusai
       self
     end
 
+    def idle!
+      keyboard.reset
+      KEY_CODES.each_key { |key| keyboard.set(key, false) }
+
+      [mouse.left, mouse.middle, mouse.right].each do |button|
+        button.clicked = false
+        button.released = false
+        button.down = false
+        button.up = true
+      end
+
+      unless @idled
+        mouse.pos.x = -1.0
+        mouse.pos.y = -1.0
+        @idled = true
+      end
+
+      mouse.scroll = 0.0
+      mouse.delta.x = 0.0
+      mouse.delta.y = 0.0
+
+      touch&.set(0)
+    end
+
     # Internal: Keyboard input
     # 
     # Returns [Hokusai::Keyboard](/api/Hokusai/Keyboard)

@@ -11,6 +11,10 @@ module Hokusai::Automation
         state[:method]
       end
 
+      def args
+        state[:args]
+      end
+
       def initialize(hash)
         @value = nil
 
@@ -24,7 +28,7 @@ module Hokusai::Automation
       def execute(blocks, canvas, input)
         return unless matches_block(blocks[0])
 
-        self.value = blocks[0].send(method)
+        self.value = blocks[0].send(method, *args)
 
         done!
       end   

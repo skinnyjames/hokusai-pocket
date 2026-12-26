@@ -132,7 +132,7 @@ module Hokusai
 
             if key_prop.value.method.is_a?(Proc)
               ast.loop.proxy.value = value
-              key = key_ctx.instance_eval(&key_prop.value.method)
+              key = utarget.instance_eval(&key_prop.value.method)
             elsif key_prop.value.args.size > 0
               key = key_ctx.send_target(utarget, key_prop.value)
             elsif key_ctx.table[key_prop.value.method]

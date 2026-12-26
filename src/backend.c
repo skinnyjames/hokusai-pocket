@@ -1076,6 +1076,15 @@ mrb_value on_get_monitor_size(mrb_state* mrb, mrb_value self)
   return ary;
 }
 
+mrb_value on_screenshot(mrb_state* mrb, mrb_value self)
+{
+  const char* path;
+  mrb_get_args(mrb, "z", &path);
+  rlDrawRenderBatchActive();
+  TakeScreenshot(path);
+  return mrb_nil_value();
+}
+
 void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
 {
   /* Top level callbacks */
@@ -1087,6 +1096,9 @@ void hp_backend_render_callbacks(mrb_state* mrb, struct RClass* module)
 
   struct RProc* set_window_pos_proc = mrb_proc_new_cfunc(mrb, on_set_window_pos);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_set_window_position"), 0, NULL, mrb_obj_value(set_window_pos_proc));
+
+  struct RProc* take_screenshot = mrb_proc_new_cfunc(mrb, on_screenshot);
+  mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_screenshot"), 0, NULL, mrb_obj_value(take_screenshot));
 
   struct RProc* get_monitor_size_proc = mrb_proc_new_cfunc(mrb, on_get_monitor_size);
   mrb_funcall_with_block(mrb, mrb_obj_value(module), mrb_intern_lit(mrb, "on_monitor_size"), 0, NULL, mrb_obj_value(get_monitor_size_proc));
@@ -1480,7 +1492,7 @@ if (use_speech)
   SetExitKey(KEY_NULL); 
 
   SetTargetFPS(fps);
-  if (audio) {
+  if (audio && !IsAudioDeviceReady()) {
     InitAudioDevice();
   }
 
@@ -1533,8 +1545,14 @@ if (use_speech)
     if (speech) hp_process_speech(mrb, speech);
 #endif
     f_log(F_LOG_DEBUG, "processed audio frame");
-      // f_log(F_LOG_DEBUG, "proces input");
-      hp_process_input(mrb, input, use_touch);
+      if (automated)
+      {
+        mrb_funcall(mrb, input, "idle!", 0, NULL);
+      }
+      else
+      {
+        hp_process_input(mrb, input, use_touch);
+      }
       int render_width = GetScreenWidth();
       int render_height = GetScreenHeight();
 
@@ -1583,7 +1601,7 @@ if (use_speech)
   if (speech) hp_speech_free(speech);
   if (voice) hp_voice_free(voice);
 #endif
-  if (audio) CloseAudioDevice();
+  if (audio && IsAudioDeviceReady()) CloseAudioDevice();
   hashmap_free(textures);
   hashmap_free(shaders);
   return 0;

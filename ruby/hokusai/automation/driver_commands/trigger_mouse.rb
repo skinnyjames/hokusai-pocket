@@ -113,6 +113,8 @@ module Hokusai::Automation
           mouse_center(canvas, input)
 
           done!
+
+          return input.mouse.pos
         end
       end
     end
@@ -140,11 +142,12 @@ module Hokusai::Automation
     class TriggerMouseDrag < Base
       include MouseMethods
 
-      attr_accessor :dragging, :cursory_y, :button
+      attr_accessor :dragging, :cursor_y, :cursor_x, :button
 
       def initialize(hash)
         @dragging = false
-        @cursory_y = 0.0
+        @cursor_y = 0.0
+        @cursor_x = 0.0
         @button = 0
 
         super
@@ -155,11 +158,11 @@ module Hokusai::Automation
       end
 
       def x
-        state[:x]
+        state[:x].to_f
       end
 
       def y
-        state[:y]
+        state[:y].to_f
       end
 
       def on_complete
@@ -173,18 +176,19 @@ module Hokusai::Automation
           local_x = x || canvas.x + (canvas.width / 2.0)
           local_y = y || canvas.y + (canvas.height / 2.0)
 
-          if cursor_y < local_y && dragging
+          if (cursor_y < local_y || cursor_x < local_x) && dragging
             trigger_mouse(input, down: true)
-            mouse_move(local_x, cursor_y, input)
+            mouse_move(cursor_x, cursor_y, input)
 
-            self.cursor_y += 2.0
+            @cursor_y += 2.0 if cursor_y < local_y
+            @cursor_x += 2.0 if cursor_x < local_x
           elsif !dragging
             trigger_mouse(input, clicked: true)
 
             self.dragging = true
           else
             self.dragging = false
-            
+
             done!
           end
         end

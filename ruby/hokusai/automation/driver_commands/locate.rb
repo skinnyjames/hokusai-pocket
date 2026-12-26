@@ -17,9 +17,9 @@ module Hokusai::Automation
         
         done!
 
-        return ::Hokusai::Automation::Error.new("No matches found") if matches.empty?
+        # return ::Hokusai::Automation::Error.new("No matches found for #{state[:selector]}") if matches.empty?
 
-        matches.size == 1 ? matches.first : matches
+        matches
       end
 
       def selectors
@@ -30,13 +30,13 @@ module Hokusai::Automation
       def execute(blocks, canvas, input)
         if selector = selectors.shift
           if selector.matches(blocks[0])
-            Log.debug {"Location match! #{selector}" }
+            Log.debug {"Location match! #{selector} #{blocks[0].class}" }
 
             portal = blocks[0].node.portal
             
             Log.debug { "uuid: #{portal.uuid.to_s}" }
 
-            matches << portal.uuid.to_s
+            matches << portal.uuid.to_s if selectors.empty?
 
             selectors.unshift(selector) if selectors.empty?
           else
