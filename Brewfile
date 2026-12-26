@@ -1104,6 +1104,8 @@ spec("hokusai-pocket") do |config|
               puts "#{lines[(lineno.to_i-2)..(lineno.to_i + 15)].join("\n")}"
             end
           end
+
+          raise e
         end
       end
     end
