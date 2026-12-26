@@ -37,11 +37,14 @@ module Hokusai
     #
     # Returns boolean
     def printable?(type = :pressed)
+      key = primary(type == :down ? down : pressed)
+      return !key[:char].nil? if key && key[:typed]
+
       [
         :space, :apostrophe, :comma, :minus, :period,
         :slash, :right_bracket, :left_bracket, :grave, :equal,
         :zero, :one, :two, :three, :four, :five, :six, 
-        :seven, :eight, :nine, :semicolon, 
+        :seven, :eight, :nine, :semicolon, :backslash,
         :a, :b, :c, :d, :e, :f, :g, :h,
         :i, :j, :k, :l, :m, :n, :o, :p, :q, :r, 
         :s, :t, :u, :v, :w, :x, :y, :z,
@@ -58,6 +61,7 @@ module Hokusai
       @pressed = []
       @released = []
       @down = []
+      @typed = []
 
       KEY_CODES.each do |symbol, code|
         @keys[symbol] = { code: code, symbol: symbol, up: false, down: false, pressed: false, released: false }
@@ -117,6 +121,16 @@ module Hokusai
       @control = false
       @super = false
       @alt = false
+
+      @pressed << @typed.shift unless @typed.empty?
+    end
+
+    def type(key)
+      key = " " if key == :space
+      char = key.is_a?(String) ? key : nil
+      symbol = key.is_a?(String) ? nil : key
+
+      @typed << { char: char, symbol: symbol, code: KEY_CODES[symbol], typed: true }
     end
 
     def key_is_letter?(symbol)
