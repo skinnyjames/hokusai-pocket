@@ -194,7 +194,7 @@ module Hokusai
               children[patch.to].node.meta.props.each do |k, v|
                 ctx.add_entry(k.to_s, v)
               end
-
+              ctx.add_entry(ast.loop.var, new_values[patch.to][1])
               children[patch.to].node.add_styles(target.class)
               children[patch.to].node.add_props_from_block(target, context: ctx)
             when InsertPatch
