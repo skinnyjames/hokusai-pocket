@@ -128,7 +128,8 @@ module Hokusai
     def type(key)
       key = " " if key == :space
       char = key.is_a?(String) ? key : nil
-      symbol = key.is_a?(String) ? nil : key
+      symbol = char ? char.downcase.to_sym : key
+      symbol = nil unless KEY_CODES.key?(symbol)
 
       @typed << { char: char, symbol: symbol, code: KEY_CODES[symbol], typed: true }
     end
