@@ -72,7 +72,7 @@ class DiffTest < Hokusai::Test
       [[:key2, 2], [:key3, 3]]
     )
 
-    expect(list.count).to eql(3)
+    expect(list.count).to eql(2)
     # moves position 1 to 0
     expect(list[0].class).to eql(Hokusai::MovePatch)
     expect(list[0].from).to eql(1)
@@ -83,10 +83,7 @@ class DiffTest < Hokusai::Test
     expect(list[1].class).to eql(Hokusai::MovePatch)
     expect(list[1].from).to eql(2)
     expect(list[1].to).to eql(1)
-
-    # delete position 2
-    expect(list[2].class).to eql(Hokusai::DeletePatch)
-    expect(list[2].target).to eql(2)
+    expect(list[1].delete).to be(true)
   end
 
   test "moves items around" do 
@@ -114,5 +111,75 @@ class DiffTest < Hokusai::Test
     expect(list[2].target).to eql(3)
     expect(list[2].value).to eql(:b)
     expect(list[2].delete).to eql(true) # delete doesn't need to be true here...
+  end
+
+  test "inserts at the front without touching the other items" do
+    list = patches(
+      [[:key1, 1], [:key2, 2], [:key3, 3]],
+      [[:key4, 4], [:key1, 1], [:key2, 2], [:key3, 3]]
+    )
+
+    expect(list.count).to eql(1)
+
+    # inserts key4 at 0, everything else shifts down
+    expect(list.first.class).to eql(Hokusai::InsertPatch)
+    expect(list.first.target).to eql(0)
+    expect(list.first.value).to eql(4)
+    expect(list.first.delete).to be(false)
+  end
+
+  test "inserts in the middle without touching the other items" do
+    list = patches(
+      [[:key1, 1], [:key2, 2], [:key3, 3]],
+      [[:key1, 1], [:key4, 4], [:key2, 2], [:key3, 3]]
+    )
+
+    expect(list.count).to eql(1)
+
+    # inserts key4 at 1, key2 and key3 shift down
+    expect(list.first.class).to eql(Hokusai::InsertPatch)
+    expect(list.first.target).to eql(1)
+    expect(list.first.value).to eql(4)
+    expect(list.first.delete).to be(false)
+  end
+
+  test "deletes from the shifted position after an insert" do
+    list = patches(
+      [[:key1, 1], [:key2, 2]],
+      [[:key3, 3], [:key1, 1]]
+    )
+
+    expect(list.count).to eql(2)
+
+    # inserts key3 at 0, key1 and key2 shift down
+    expect(list[0].class).to eql(Hokusai::InsertPatch)
+    expect(list[0].target).to eql(0)
+    expect(list[0].value).to eql(3)
+    expect(list[0].delete).to be(false)
+
+    # deletes key2, which is now at 2
+    expect(list[1].class).to eql(Hokusai::DeletePatch)
+    expect(list[1].target).to eql(2)
+  end
+
+  test "inserts into the slot left empty by a move" do
+    list = patches(
+      [[:key1, 1], [:key2, 2], [:key3, 3]],
+      [[:key2, 2], [:key4, 4], [:key3, 3]]
+    )
+
+    expect(list.count).to eql(2)
+
+    # moves key2 to 0 and deletes key1, leaving 1 empty
+    expect(list[0].class).to eql(Hokusai::MovePatch)
+    expect(list[0].from).to eql(1)
+    expect(list[0].to).to eql(0)
+    expect(list[0].delete).to be(true)
+
+    # key4 fills the empty slot, key3 stays where it is
+    expect(list[1].class).to eql(Hokusai::InsertPatch)
+    expect(list[1].target).to eql(1)
+    expect(list[1].value).to eql(4)
+    expect(list[1].delete).to be(true)
   end
 end

@@ -20,6 +20,7 @@
   * if conditions on loop nodes toggle correctly
   * blocks containing a loop still get props when the list hasn't changed
   * destroy hooks work
+  * Loops previously broke when inserting the front or the middle of the iterated values
 
 ## 0.11.1
 
