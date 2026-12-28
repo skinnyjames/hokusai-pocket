@@ -47,7 +47,7 @@ module Hokusai::Automation
         if matches_blocks(blocks)
           
           mouse_center(canvas, input)
-          trigger_mouse(input, down: true)
+          trigger_mouse(input, clicked: true, down: true)
 
           self.value = true
           
