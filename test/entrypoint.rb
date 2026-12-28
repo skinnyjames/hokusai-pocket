@@ -56,5 +56,6 @@ require_relative "./publisher"
 require_relative "./block"
 require_relative "./slots"
 require_relative "./util/piece_table"
+require_relative "./loops"
 
 Hokusai::Hypothesis.run!

@@ -59,7 +59,7 @@ module Hokusai
           raise Hokusai::Error.new("Loop directive `#{ast.loop.method}` on #{target.class} must return an Enumerable")
         end
 
-        ast.loop.lastlen = values.size
+        ast.loop.lastlen = 0
         entries_to_return = []
         secondary_entries = []
 
@@ -68,15 +68,7 @@ module Hokusai
           ctx.add_entry(ast.loop.var, value)
           ctx.add_entry(INDEX_KEY, index)
 
-          if ast.has_if_condition?
-            if ast.if.args.size > 0
-              ctx.send_target(target, target.if)
-            else
-              condition = ast.if.method.is_a?(Proc) ? target.instance_eval(&ast.if.method) : target.send(ast.if.method)
-            end
-
-            next if condition
-          end
+          next unless show?(ctx, value)
 
           portal = Node.new(ast)
           ctx.proxies[portal.ast.loop.proxy] = value
@@ -91,6 +83,7 @@ module Hokusai
           UpdateEntry.new(child_block, block, target).register(context: ctx, providers: mount_providers.merge(child_block.providers))
 
           block.node.meta << child_block
+          ast.loop.lastlen += 1
 
           node.ast.children.each_with_index do |child, idx|
             entries_to_return << MountEntry.new(index, child, child_block, child_block, child_block, context: nil, providers: mount_providers.merge(child_block.providers))
@@ -111,6 +104,9 @@ module Hokusai
 
       def update_loop
         block.node.meta.on_update(target) do |ublock, uparent, utarget|
+          ublock.node.add_styles(utarget.class)
+          ublock.node.add_props_from_block(utarget)
+
           values = utarget.send(ast.loop.method)
 
           unless values.is_a?(Enumerable)
@@ -129,6 +125,8 @@ module Hokusai
           values.each_with_index do |value, index|
             key_ctx.add_entry(ast.loop.var, value)
             key_ctx.add_entry(index_key, index)
+
+            next unless ast.has_else_condition? || show?(key_ctx, value)
 
             if key_prop.value.method.is_a?(Proc)
               ast.loop.proxy.value = value
@@ -176,10 +174,10 @@ module Hokusai
               UpdateEntry.new(children[patch.target], uparent, utarget).register(context: ctx)
             when MovePatch
               if patch.delete
-                from = children[patch.from]
-                children[patch.to] = from
-                children[patch.from].send(:before_destroy) if children[patch.from].respond_to? :before_destroy
-                children[patch.from].node.destroy
+                replaced = children[patch.to]
+                replaced.send(:before_destroy) if replaced.respond_to? :before_destroy
+                replaced&.node&.destroy
+                children[patch.to] = children[patch.from]
                 children[patch.from] = nil
               else
                 from = children[patch.from]
@@ -203,23 +201,10 @@ module Hokusai
               ctx.add_entry(INDEX_KEY, patch.target)
               ctx.add_entry(ast.loop.var, patch.value)
 
-              if ast.has_if_condition?
-                if ast.if.args.size > 0
-                  condition = ast.if.method.is_a?(Proc) ? target.instance_eval(&ast.if.method) : ctx.send_target(target, ast.if.method)
-                else
-                  condition = ast.if.method.is_a?(Proc) ? target.instance_eval(&ast.if.method) : target.send(ast.if.method)
-                end
-
-                if !condition && ast.has_else_condition?
-                  target_ast = ast.else_ast
-                elsif !condition
-                  children[patch.target].send(:before_destroy) if children[patch.target].respond_to? :before_destroy
-                  children[patch.target].node.destroy
-                  children[patch.target] = nil
-                  next
-                end
+              if ast.has_else_condition? && !show?(ctx, patch.value)
+                target_ast = ast.else_ast
               end
-              
+
               child_block_class = target_ast.dynamic? ? target_ast.type : utarget.class.use(target_ast.type)
               portal = Node.new(ast)
               node = child_block_class.compile(target_ast.type, portal)
@@ -232,6 +217,9 @@ module Hokusai
               child_block.node.meta.publisher.add(target)
 
               if patch.delete
+                replaced = children[patch.target]
+                replaced.send(:before_destroy) if replaced.respond_to? :before_destroy
+                replaced&.node&.destroy
                 children[patch.target] = child_block
               else
                 children.insert(patch.target, child_block)
@@ -244,11 +232,19 @@ module Hokusai
             end
           end
 
-          ublock.node.add_styles(utarget.class)
-          ublock.node.add_props_from_block(utarget)
           ublock.node.meta.children![ast.loop.start, ast.loop.lastlen] = children.reject(&:nil?)
           ast.loop.lastlen = children.reject(&:nil?).size
         end
+      end
+
+      # Internal: should the row for this loop value be shown?
+      def show?(ctx, value)
+        return true unless ast.has_if_condition?
+        return ctx.send_target(target, ast.if) if ast.if.args.size > 0
+        return target.send(ast.if.method) unless ast.if.method.is_a?(Proc)
+
+        ast.loop.proxy.value = value if ast.loop.proxy
+        target.instance_eval(&ast.if.method)
       end
     end
   end
