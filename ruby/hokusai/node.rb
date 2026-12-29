@@ -120,6 +120,8 @@ module Hokusai
     def add_props_from_block(parent, context: nil)
       if local_portal = portal
         if block = parent
+          context&.proxies&.each { |proxy, value| proxy.value = value if proxy }
+
           local_portal.ast.props.each do |_, prop|
             method = prop.value.method
 

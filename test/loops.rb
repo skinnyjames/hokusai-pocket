@@ -178,4 +178,34 @@ class LoopsTest < Hokusai::Test
     Hokusai.update(root)
     expect(rows(root).size).to eql(0)
   end
+
+  test "a child inside each_child gets its own loop value on mount" do
+    leaf_klass = row
+    box_klass = box
+
+    klass = Class.new(Hokusai::Block) do
+      template do
+        child(box_klass) do
+          each_child(box_klass, :items) do |item|
+            prop(:key) { item.value }
+
+            child(leaf_klass) do
+              prop(:id) { item.value }
+            end
+          end
+        end
+      end
+
+      attr_accessor :items
+
+      def initialize(**args)
+        @items = [1, 2, 3]
+
+        super
+      end
+    end
+
+    nested = rows(klass.mount).map { |block| block.children.map(&:id) }
+    expect(nested).to eql([[1], [2], [3]])
+  end
 end
