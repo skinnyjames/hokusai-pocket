@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.11.2
+
+### Added
+
+* Adds `Hokusai::Keyboard#type` for manually adding keys
+
+### Changed
+
+* `Hokusai::Painter` tracks level on blocks when z-indexing
+
+### Bugfix
+
+* `Automation::DriverCommands::TriggerMouseDown` sets `clicked` to `true`
+* Multiple dependencies overrode their asset registration
+* Simplifies loop logic
+  * Fixes a crash when rows move after the list changes
+  * if conditions on loop nodes work correctly on mount
+  * if conditions on loop nodes toggle correctly
+  * blocks containing a loop still get props when the list hasn't changed
+  * destroy hooks work
+  * Loops previously broke when inserting the front or the middle of the iterated values
+
 ## 0.11.1
 
 ### Added

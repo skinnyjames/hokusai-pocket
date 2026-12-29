@@ -86,12 +86,12 @@ module Hokusai
     # 
     ## block - a callback to register assets
     def self.on_dependency_assets(&block)
-      @on_dependency_assets = block
+      (@on_dependency_assets ||= []) << block
     end
 
     # Internal: Called from C layer to register assets
     def self.load_dependency_assets
-      @on_dependency_assets&.call
+      @on_dependency_assets&.each(&:call)
     end
 
     attr_reader :app, :config

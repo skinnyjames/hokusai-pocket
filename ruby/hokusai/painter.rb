@@ -2,13 +2,14 @@
 module Hokusai
   # Internal: Describes a Block with layout coordinates for rendering
   class PainterEntry
-    attr_reader :block, :parent, :x, :y, :w, :h
-    def initialize(block, x, y, w, h)
+    attr_reader :block, :parent, :x, :y, :w, :h, :level
+    def initialize(block, x, y, w, h, level = 0)
       @block = block
       @x = x
       @y = y
       @w = w
       @h = h
+      @level = level
     end
   end
 
@@ -123,8 +124,9 @@ module Hokusai
         while group = group_children.shift
           z = group.block.node.meta.get_prop(:z)&.to_i || 0
           ztarget = group.block.node.meta.get_prop(:ztarget)
+          level = group_parent.level + [z, 0].max
 
-          if (zindex_counter > 0 || z > 0)
+          if level > 0
             pos = group.block.node.meta.get_prop(:zposition)
             pos = pos.nil? ? Hokusai::Boundary.default : Hokusai::Boundary.convert(pos)
 
@@ -159,7 +161,7 @@ module Hokusai
 
           group.block.render(canvas) do |local_canvas|
             # defer capture for zindexed items so they can stop propagation.
-            if capture && (zindex_counter.zero? && z.zero?)
+            if capture && (level.zero?)
               capture_events(group.block, local_canvas, z: 0, hovered: hovered)
               # since evented styles happens during capture and z-index skips capture, well add some
             end
@@ -168,7 +170,7 @@ module Hokusai
 
             unless local_children.nil?
               groups << [group_parent, group_children]
-              parent = PainterEntry.new(group.block, canvas.x, canvas.y, canvas.width, canvas.height)
+              parent = PainterEntry.new(group.block, canvas.x, canvas.y, canvas.width, canvas.height, level)
               wrap = group.block.node.meta.get_prop(:wrap) || false
 
               groups << [parent, measure(local_children, local_canvas, wrap: wrap)]
@@ -179,19 +181,12 @@ module Hokusai
             end
           end
           
-          if z > 0
-            zindex_counter += 1
-            # puts ["start (#{z}) <#{parent_z}> {#{zindex_counter}} #{group.block.class}".colorize(:blue), z, group.block.node.portal&.ast&.id]
-            zindexed[zindex_counter] ||= []
-            zindexed[zindex_counter] << group
-          elsif zindex_counter > 0
-            zindexed[zindex_counter] ||= []
-            # puts ["push (#{z}) <#{parent_z}>  {#{zindex_counter}} initial #{group.block.class}".colorize(:red), z, group.block.node.portal&.ast&.id]
-            zindexed[zindex_counter] << group
-          else
-            # puts ["draw (#{z}) <#{parent_z}>  {#{zindex_counter}} #{group.block.class}".colorize(:yellow), z, group.block.node.portal&.ast&.id]
-            group.block.execute_draw
-          end
+        if level > 0
+          zindexed[level] ||= []
+          zindexed[level] << group
+        else
+          group.block.execute_draw
+        end
 
           break if breaked
         end
@@ -200,7 +195,7 @@ module Hokusai
       zindexed.sort.each do |z, groups|
         groups.each do |group|
           canvas.reset(group.x, group.y, group.w, group.h)
-          capture_events(group.block, canvas, z: z || zindex_counter)
+          capture_events(group.block, canvas, z: z)
 
           group.block.execute_draw
         end

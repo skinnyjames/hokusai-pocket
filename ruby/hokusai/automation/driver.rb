@@ -4,6 +4,7 @@ require_relative "./driver_commands/invoke"
 require_relative "./driver_commands/locate"
 require_relative "./driver_commands/trigger_keyboard"
 require_relative "./driver_commands/trigger_mouse"
+require_relative "./driver_commands/trigger_tap"
 require_relative "./driver_command_queue"
 
 module Hokusai

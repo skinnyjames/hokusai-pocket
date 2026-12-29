@@ -132,18 +132,21 @@ module Hokusai
               # move c to 0
               yield MovePatch.new(from: bi[:index], to: i, value: bi[:value])
             else
+
               yield MovePatch.new(from: bi[:index], to: i, value: bi[:value], delete: true)
               mapbefore[ckey] = nil
-              deletions += 1
+              before[bi[:index]] = nil
+              # deletions += 1
               # next
             end
           elsif value != current
             yield UpdatePatch.new(target: i, value: value)
           end
         else # insert logic
+          
           if mapafter[ckey]
-            before[i + 1] = [ckey, current]
-            mapbefore[ckey] = { index: i + 1, value: current }
+            before.insert(i, [akey, value])
+            mapbefore.each_value { |entry| entry[:index] += 1 if entry && entry[:index] >= i }
 
             yield InsertPatch.new(target: i, value: value)
           else
